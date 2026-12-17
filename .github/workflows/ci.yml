@@ -16,12 +16,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: canvas-desktop
-      - name: Checkout shared web UI (v2.14.15)
-        uses: actions/checkout@v4
-        with:
-          repository: canvas-ui/canvas-web
-          ref: f8e8ad63da51dc8183cd080a7aac187496594679
-          path: canvas-web
+      - name: Checkout shared web UI
+        run: node scripts/setup-web.mjs --checkout-only
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: canvas-desktop/package.json

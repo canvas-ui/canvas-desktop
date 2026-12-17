@@ -6,11 +6,11 @@
   "author": "Jozef Melich <me@idnc.sk>",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/setup-web.mjs --check && vite",
     "build": "tauri build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "build:frontend": "tsc && vite build && canvas-wallpapers-copy dist/wallpapers",
+    "build:frontend": "node scripts/setup-web.mjs --check && tsc && vite build && canvas-wallpapers-copy dist/wallpapers",
     "release": "bash scripts/release.sh",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "test:ui": "node scripts/check-shell.mjs",

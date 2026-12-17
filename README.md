@@ -6,13 +6,19 @@ The desktop hosts the same document views, editors and widgets as canvas-web.
 
 ## Run
 
-Keep `canvas-web` and `canvas-desktop` as sibling checkouts:
+From a fresh `canvas-desktop` checkout, run these commands in order.
 
 ```sh
-pnpm --dir ../canvas-web install --frozen-lockfile
-pnpm install
+node scripts/setup-web.mjs
+pnpm install --frozen-lockfile
 pnpm run tauri dev
 ```
+
+The setup script fetches the same `../canvas-web` revision as CI when the
+sibling directory is missing. It leaves an existing checkout on its current
+revision and installs its dependencies with pnpm. Run setup again when the web
+lockfile changes. The desktop uses the web sources directly, so you only need
+to start the desktop dev server.
 
 Choose a saved remote or a server, then sign in with email/password or an API
 token. “More sign-in options” opens the shared web login. For a browser
