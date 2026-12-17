@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "canvas-desktop"
-version = "0.4.135"
+version = "0.4.136"
 dependencies = [
  "anyhow",
  "cc",
