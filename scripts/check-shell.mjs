@@ -27,6 +27,7 @@ const server=http.createServer(async(req,res)=>{
  else if(/^\/rest\/v2\/workspaces\/[^/]+$/.test(p))value={id:'ws-id',name:'universe',label:'Universe',status:'active',owner:'test',type:'workspace',metadata:{}};
  else if(p.endsWith('/status'))value={status:'active'};
  else if(/\/tree$/.test(p))value={id:'/',name:'/',label:'/',type:'universe',children:[]};
+ else if(p.endsWith('/trees/context') || p.endsWith('/trees/projects'))value={name:'/',children:[{name:'work',children:[{name:'customer-foo',children:[{name:'ops',children:[{name:'snow-12345'},{name:'snow-12346'}]}]}]},{name:'personal'}]};
  else if(p.endsWith('/trees'))value=[{name:'context',type:'context',label:'Contexts'},{name:'projects',type:'directory',label:'Projects'}];
  else if(p.endsWith('/paths'))value=['/work','/work/customer-foo','/work/customer-foo/ops','/work/customer-foo/ops/snow-12345','/work/customer-foo/ops/snow-12346','/work/customer-bar','/personal','/research'];
  else if(p.endsWith('/documents')){documentQueries.push(Object.fromEntries(url.searchParams));value=[
@@ -53,11 +54,16 @@ if(process.argv.includes('--native')) {
  // Never inherit the host's Wayland display or HiDPI overrides into Xvfb.
  const env={...process.env,GDK_BACKEND:'x11',GDK_SCALE:'1',GDK_DPI_SCALE:'1',CANVAS_USER_HOME:path.join(profile,'native-home'),CANVAS_DESKTOP_SMOKE_PROFILE:path.join(profile,'webview'),CANVAS_DESKTOP_SMOKE_URL:'http://127.0.0.1:1430',CANVAS_DESKTOP_SMOKE_WM:process.argv.includes('--window-manager')?'1':'0'};
  if(process.argv.includes('--composited')){env.WEBKIT_DISABLE_COMPOSITING_MODE='0';env.WEBKIT_DISABLE_DMABUF_RENDERER='1';}
+ const stage=process.argv.includes('--stage');
+ const wayland=process.argv.includes('--wayland');
+ if(stage) env.CANVAS_DESKTOP_SMOKE_STAGE='1';
+ if(wayland) Object.assign(env,{GDK_BACKEND:'wayland',XDG_RUNTIME_DIR:profile,XDG_CONFIG_HOME:profile,LIBGL_ALWAYS_SOFTWARE:'1'});
  const binary=fileURLToPath(new URL('../src-tauri/target/debug/examples/desktop-smoke',import.meta.url));
  const launch = async (phase, expected) => {
   const phaseResult = path.join(profile, `native-${phase}.json`);
   const command = env.CANVAS_DESKTOP_SMOKE_WM === '1' ? ['sh','-c','xfwm4 --compositor=off >/dev/null 2>&1 & wm=$!; "$1"; result=$?; kill "$wm" 2>/dev/null; exit "$result"','native-fixture',binary] : [binary];
-  const native=spawn('dbus-run-session',['--','xvfb-run','-a','-s','-screen 0 1920x1080x24',...command],{env:{...env,CANVAS_DESKTOP_SMOKE_RESULT:phaseResult,CANVAS_DESKTOP_SMOKE_EXPECTED:JSON.stringify(expected || null)},detached:true,stdio:['ignore','pipe','pipe']});
+  const session=wayland ? ['kwin_wayland','--virtual','--no-lockscreen','--width','1600','--height','900','--exit-with-session',binary] : ['xvfb-run','-a','-s','-screen 0 1920x1080x24',...command];
+  const native=spawn('dbus-run-session',['--',...session],{env:{...env,CANVAS_DESKTOP_SMOKE_RESULT:phaseResult,CANVAS_DESKTOP_SMOKE_EXPECTED:JSON.stringify(expected || null)},detached:true,stdio:['ignore','pipe','pipe']});
   let logs='';native.stdout.on('data',data=>logs+=data);native.stderr.on('data',data=>logs+=data);
   // Portal services can inherit stdout and keep pipes open after the app exits.
   // Process exit, rather than stream closure, is the lifecycle assertion.
@@ -74,6 +80,7 @@ if(process.argv.includes('--native')) {
  };
  try {
   const first = await launch('save');
+  if(stage){console.log('PASS: single desktop, lazy browser tabs, split boundaries, navigation and restore.',JSON.stringify(first));process.exit(0);}
   const geometry=JSON.parse(await fs.readFile(path.join(env.CANVAS_USER_HOME,'config/desktop-windows.json'),'utf8'));
   assert.equal(geometry.version,1);assert.ok(Object.keys(geometry.windows).length>=2);
   const {key,...rectWithId}=first.expected[0];
@@ -113,14 +120,30 @@ await waitFor(`location.pathname!=='/login' && !document.querySelector('input[ty
 assert.equal(loginCalls,2);assert.ok(apiPorts.length>0 && apiPorts.every(port=>port===1431), JSON.stringify(apiPorts));
 assert.equal(await evaluate(`localStorage.getItem('authToken')`),'canvas-test-token');
 assert.deepEqual(await evaluate('window.nativeCalls'),['load_remotes','activate_tls']);
-await waitFor(`document.querySelector('.desktop-navigation') && window.__CANVAS_DESKTOP_UI__`);
+await waitFor(`document.querySelector('.ds-switch [role=option]') && window.__CANVAS_DESKTOP_UI__`);
 const click=async selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
 const navigateTo = async path => evaluate(`window.__CANVAS_DESKTOP_UI__.dispatch({type:'navigate',scope:{mode:'explorer',workspace:'universe',tree:'context',treeType:'context',path:${JSON.stringify(path)}}})`);
 for (const digit of [0, 1]) {
  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,altKey:true,code:'Digit${digit}'}))`);
  await waitFor(`window.__CANVAS_DESKTOP_UI__.snapshot().menu==='m${digit}'`);
 }
-await navigateTo('/work/customer-foo/ops/snow-12345');
+const press = async (code, altKey=false) => evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{code:'${code}',key:'${code}',altKey:${altKey},bubbles:true,cancelable:true}))`);
+await waitFor(`document.querySelector('.ds-switch [role=option]')`);
+await press('Enter');
+await waitFor(`document.querySelector('.ds-switch nav button') && document.body.innerText.includes('snow-12345')`);
+await press('KeyE',true);
+await waitFor(`document.querySelector('.ds-switch [aria-pressed=true]')?.textContent==='Projects'`);
+await press('KeyW',true);
+await waitFor(`document.querySelector('.ds-switch [aria-pressed=true]')?.textContent==='Contexts' && document.body.innerText.includes('snow-12345')`);
+await fill('[aria-label="Filter navigation"]','12345');
+await press('Enter');
+await waitFor(`window.__CANVAS_DESKTOP_UI__.snapshot().menu==='hidden' && window.__CANVAS_DESKTOP_UI__.snapshot().scope.path.endsWith('12345')`);
+await press('ArrowLeft',true);
+await waitFor(`document.querySelector('.ds-switch [aria-selected=true]')?.textContent.includes('snow-12345')`);
+await press('ArrowLeft',true);
+await waitFor(`window.__CANVAS_DESKTOP_UI__.snapshot().menu==='m1'`);
+await press('Escape');
+
 await waitFor(`document.querySelector('[aria-label="Canvas address"]')?.textContent.includes('snow-12345') && document.querySelector('[aria-label="Document layout"]')`);
 assert.equal(await evaluate(`document.querySelectorAll('.cw-location, .cw-window .canvas-navigation-tabs, .cw-window .canvas-surface-body.is-framed').length`),0);
 // The tab strip follows browser controls: plus, double-click, keyboard and reopen.
@@ -142,6 +165,8 @@ await waitFor(`document.querySelectorAll('.cw-tab').length===1`);
 await evaluate(`window.__CANVAS_DESKTOP_UI__.dispatch({type:'open-canvas',kind:'emails'})`);
 await waitFor(`document.querySelectorAll('.cw-window').length===2 && document.querySelector('[aria-label="Email canvas"] [aria-label="Document layout"]')`);
 await new Promise(resolve=>setTimeout(resolve,300));
+await evaluate(`document.querySelector('[role=separator]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))`);
+await waitFor(`document.querySelector('[role=separator]').getAttribute('aria-valuenow')==='55'`);
 const queriesBeforeFocus = documentQueries.length;
 for (let i=0;i<8;i++) await evaluate(`(()=>{const frames=document.querySelectorAll('.cw-window');frames[${i%2}].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));})()`);
 await new Promise(resolve=>setTimeout(resolve,300));
@@ -150,7 +175,7 @@ await click('[aria-label="Email canvas"] button[title="Table view"]');
 await click('[aria-label="Email canvas"] [aria-label="Reuse window across navigation"]');
 const pinned = await evaluate(`window.__CANVAS_DESKTOP_UI__.snapshot().layouts[JSON.stringify(['universe','context','context','/work/customer-foo/ops/snow-12345'])].frames.find(f=>f.pinned)`);
 await navigateTo('/work/customer-foo/ops/snow-12346');
-await waitFor(`document.querySelectorAll('.cw-window').length===1 && document.querySelector('[aria-label="Email canvas"] [aria-label="Canvas address"]')?.textContent.includes('snow-12346')`);
+await waitFor(`[...document.querySelectorAll('.cw-window')].filter(e=>e.offsetWidth).length===1 && document.querySelector('[aria-label="Email canvas"] [aria-label="Canvas address"]')?.textContent.includes('snow-12346')`);
 assert.equal(await evaluate(`window.__CANVAS_DESKTOP_UI__.snapshot().layouts[JSON.stringify(['universe','context','context','/work/customer-foo/ops/snow-12346'])].frames[0].id`),pinned.id);
 assert.equal(pinned.tabs[0].documentLayout,'table');
 await waitFor(`document.querySelector('[aria-label="Email canvas"] button[title="Table view"][aria-pressed="true"]')`);
@@ -160,17 +185,19 @@ const savedLayouts = await evaluate(`window.__CANVAS_DESKTOP_UI__.snapshot().lay
 await evaluate(`(()=>{const key='desktop.shell.v2:test';const saved=JSON.parse(localStorage.getItem(key));for(const layout of Object.values(saved.layouts))layout.focused='closed-window';localStorage.setItem(key,JSON.stringify(saved));})()`);
 await cmd('Page.reload');
 await waitFor(`document.querySelector('[aria-label="Reuse window across navigation"][aria-pressed="true"]')`);
-await waitFor(`document.querySelector('.desktop-navigation [data-shell="rail"]') && window.__CANVAS_DESKTOP_UI__`);
+await waitFor(`window.__CANVAS_DESKTOP_UI__`);
 const repairedLayouts = await evaluate(`JSON.parse(localStorage.getItem('desktop.shell.v2:test')).layouts`);
 for (const [key, layout] of Object.entries(savedLayouts)) {
  assert.deepEqual(repairedLayouts[key].frames, layout.frames);
  assert.equal(repairedLayouts[key].focused, layout.frames[0]?.id || '');
 }
 await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,altKey:true,code:'Digit1'}))`);
-await waitFor(`window.__CANVAS_DESKTOP_UI__.snapshot().menu==='m1' && document.querySelector('.desktop-navigation')`);
+await waitFor(`window.__CANVAS_DESKTOP_UI__.snapshot().menu==='m1' && document.querySelector('.ds-switch')`);
 assert.ok(!pageErrors.some(error=>error.includes('Invalid focused canvas window')),pageErrors.join('\n'));
 
-await navigateTo('/work/customer-foo/ops/snow-12345');
+await press('Escape');
+await press('ArrowRight',true);
+await waitFor(`document.querySelector('[role=separator]')?.getAttribute('aria-valuenow')==='55'`);
 await waitFor(`document.querySelectorAll('.cw-window').length===2`);
 assert.ok(documentQueries.some(q=>q.allOf==='data/schema/message/email'),JSON.stringify(documentQueries));
 await evaluate(`window.__CANVAS_DESKTOP_UI__.dispatch({type:'show-toolbox',mode:'context'})`);
@@ -187,8 +214,8 @@ await new Promise(r=>setTimeout(r,180));
 let shot=await cmd('Page.captureScreenshot',{format:'png'});await fs.writeFile(path.join(output,'canvas-desktop-foundation.png'),Buffer.from(shot.data,'base64'));
 await click('[aria-label="Desktop settings"]');
 await waitFor(`document.querySelector('[aria-label="Desktop preferences"]')`);
-await evaluate(`(()=>{const select=[...document.querySelectorAll('[aria-label="Desktop preferences"] select')].find(s=>s.value==='automatic');select.value='manual';select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
-assert.equal(await evaluate('window.__CANVAS_DESKTOP_UI__.snapshot().autoTile'),false);
+await evaluate(`(()=>{const select=document.querySelector('[aria-label="Desktop preferences"] select');select.value='8';select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+assert.equal(await evaluate('window.__CANVAS_DESKTOP_UI__.snapshot().gap'),8);
 await click('[aria-label="Close preferences"]');
 // A narrow viewport keeps the menu and toolbox operable.
 await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
@@ -200,7 +227,7 @@ await cmd('Emulation.clearDeviceMetricsOverride');
 await cmd('Page.navigate',{url:'http://127.0.0.1:1430/workspaces'});
 await waitFor(`document.body.innerText.includes('Universe') && document.querySelector('.desktop-return')`);
 assert.equal(await evaluate('localStorage.getItem("authToken")'),'canvas-test-token');
-console.log('PASS: shared menus and document views, schema filtering, pinned frame reuse, stale-focus repair on reload, manual tiling preference, narrow toolbox and web handoff.');
+console.log('PASS: shared menus and document views, schema filtering, pinned frame reuse, stale-focus repair on reload, keyboard navigation, split restoration, narrow toolbox and web handoff.');
 console.log('Toolbox click → next animation frame (browser only), ms:', timings.map(t=>t.toFixed(1)).join(', '));
 console.log('Initial desktop JS:', jsResources.join(', '));
 ws.close();

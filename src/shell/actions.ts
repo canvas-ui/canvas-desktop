@@ -16,6 +16,7 @@ export type DesktopAction =
   | { type: 'close-frame'; key: string; frame: string }
   | { type: 'pin-frame'; key: string; frame: string; pinned?: boolean }
   | { type: 'move-tab'; key: string; source: string; tab: string; target: string; before?: string }
+  | { type: 'split'; key: string; percent: number }
   | { type: 'arrangement'; key: string; arrangement: Layout['arrangement'] };
 export type DesktopCommand = { id: string; action: DesktopAction; frame: Frame };
 export function desktopCommand(action: DesktopAction): DesktopCommand {
@@ -42,6 +43,7 @@ export function desktopAction(state: DesktopState, { action, frame: initialFrame
     if (action.type === 'open-tab') return openTab(layout, action.canvas, { frame: action.frame, side: action.side, id: initialFrame.id });
     if (action.type === 'patch-tab') return patchTab(layout, action.frame, action.tab, action.patch);
     if (action.type === 'detach-tab') return detachTab(layout, action.frame, action.tab, initialFrame.id);
+    if (action.type === 'split') return { ...layout, split: Math.max(20, Math.min(80, action.percent)) };
     if (action.type === 'arrangement') return layout.arrangement === action.arrangement ? layout : { ...layout, arrangement: action.arrangement };
     if (action.type === 'close-frame') {
       const frames = layout.frames.filter(frame => frame.id !== action.frame);

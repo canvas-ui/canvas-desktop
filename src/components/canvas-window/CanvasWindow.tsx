@@ -2,21 +2,21 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { tabShortcut } from '../../shell/tab-shortcuts';
 import { AppletTargetProvider } from '@web/components/toolbox/applets/applet-target';
 import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { ArrowLeft, ArrowRight, File, FileText, Globe, Layers3, Mail, MessageSquare, PanelsTopLeft, Plus, RefreshCw, X, Columns2, ExternalLink, Square, Pin, TerminalSquare } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ListTodo, File, FileText, Globe, Layers3, Mail, MessageSquare, PanelsTopLeft, Plus, RefreshCw, X, Columns2, ExternalLink, Square, Pin, TerminalSquare } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { pathRoute, type Canvas, type CanvasKind } from '../../desktop-state';
 import { browserCanvas, routeScope, scopeKey, webCanvas, webTitle, type Frame } from '../../shell/model';
 import type { DesktopAction } from '../../shell/actions';
 import type { DesktopServices } from '../../shell/integration';
-import { native, windowLabel, pageAction, pageHide, pageOpen, pageShow } from '../../shell/native';
+import { observedPages as observed, stage, native, windowLabel, pageAction, pageHide, pageOpen, pageShow } from '../../shell/native';
 import { ResizeEdges, WindowControls, useWindowChrome } from '../../shell/chrome';
 import './canvas-window.css';
 
 const TerminalApplet = lazy(() => import('@web/components/toolbox/applets/TerminalApplet').then(module => ({ default: module.TerminalApplet })));
 const WebCanvas = lazy(() => import('./WebCanvas'));
-export const canvasIcons = { content: Layers3, notes: FileText, emails: Mail, messages: MessageSquare, files: File, tabs: Globe, browser: Globe, web: PanelsTopLeft, terminal: TerminalSquare };
-export const canvasNames: Record<CanvasKind, string> = { content: 'Canvas', notes: 'Notes', emails: 'Email', messages: 'Messages', files: 'Files', tabs: 'Saved tabs', browser: 'Web page', web: 'Web UI', terminal: 'Terminal' };
+export const canvasIcons = { content: Layers3, notes: FileText, emails: Mail, tasks: ListTodo, messages: MessageSquare, files: File, tabs: Globe, browser: Globe, web: PanelsTopLeft, terminal: TerminalSquare };
+export const canvasNames: Record<CanvasKind, string> = { content: 'Canvas', notes: 'Notes', emails: 'Email', tasks: 'Tasks', messages: 'Messages', files: 'Files', tabs: 'Saved tabs', browser: 'Web page', web: 'Web UI', terminal: 'Terminal' };
 type PageEvent = { tab: string; url?: string; title?: string; loading?: boolean };
 /** Addresses typed without a scheme are websites. */
 function normalizeAddress(input: string): string {
@@ -24,8 +24,6 @@ function normalizeAddress(input: string): string {
   if (!value) return '';
   return /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
 }
-// Page URLs reported by the native webview must not be navigated to again.
-const observed = new Map<string, string>();
 
 export const CanvasWindow = memo(function CanvasWindow({ frame, services }: { frame: Frame; services: DesktopServices }) {
   const { store, scope, layout, report } = services;
@@ -36,6 +34,9 @@ export const CanvasWindow = memo(function CanvasWindow({ frame, services }: { fr
   const chromeRef = useRef<HTMLDivElement>(null);
   const stripDrag = useRef<{ x: number; y: number } | undefined>(undefined);
   const chrome = useWindowChrome(report);
+  useEffect(() => {
+    chromeRef.current?.querySelector('.cw-tab.is-active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [canvas.id]);
   const key = scope ? scopeKey(scope) : '';
   const change = useCallback((action: DesktopAction) => {
     try { store.dispatch(action); } catch (e) { report(e); }
@@ -73,7 +74,9 @@ export const CanvasWindow = memo(function CanvasWindow({ frame, services }: { fr
   useEffect(() => {
     if (!native) return;
     // Page webviews report back to the host webview of their own window.
-    const listeners = [listen<PageEvent>('desktop:url', ({ payload }) => {
+    const listeners = [listen<string>('desktop:url-focus', ({ payload }) => {
+      if (frame.tabs.some(tab => tab.id === payload)) change({ type: 'focus-frame', frame: frame.id });
+    }, { target: windowLabel }), listen<PageEvent>('desktop:url', ({ payload }) => {
       if (!frame.tabs.some(tab => tab.id === payload.tab)) return;
       if (payload.loading !== undefined) setPageLoading(old => ({ ...old, [payload.tab]: payload.loading! }));
       const patch: Partial<Canvas> = {};
@@ -116,7 +119,7 @@ export const CanvasWindow = memo(function CanvasWindow({ frame, services }: { fr
       <header className="cw-titlebar" onPointerDown={chrome.drag}>
         <div className="cw-tabs" role="tablist" aria-label="Canvas tabs" onPointerDown={event => { if (event.target === event.currentTarget) { event.stopPropagation(); stripDrag.current = { x: event.clientX, y: event.clientY }; event.currentTarget.setPointerCapture(event.pointerId); } }} onPointerUp={() => { stripDrag.current = undefined; }} onPointerMove={event => {
           const start = stripDrag.current;
-          if (native && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) { stripDrag.current = undefined; event.currentTarget.releasePointerCapture(event.pointerId); void getCurrentWindow().startDragging().catch(report); }
+          if (chrome.native && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) { stripDrag.current = undefined; event.currentTarget.releasePointerCapture(event.pointerId); void getCurrentWindow().startDragging().catch(report); }
         }} onDoubleClick={event => { if (event.target === event.currentTarget) { event.stopPropagation(); open(browserCanvas(), false); } }} onDragOver={event => { if (event.dataTransfer.types.includes('application/x-canvas-tab')) event.preventDefault(); }} onDrop={event => {
           const raw = event.dataTransfer.getData('application/x-canvas-tab');
           if (!raw) return;
@@ -124,37 +127,84 @@ export const CanvasWindow = memo(function CanvasWindow({ frame, services }: { fr
           try { const from = JSON.parse(raw); if (from.scope === key) change({ type: 'move-tab', key, source: from.frame, tab: from.tab, target: frame.id, before: (event.target as Element).closest<HTMLElement>('[data-tab]')?.dataset.tab }); } catch (error) { report(error); }
         }}>{frame.tabs.map(tab => {
           const Icon = canvasIcons[tab.kind];
-          return <div className={`cw-tab ${tab.id === canvas.id ? 'is-active' : ''}`} key={tab.id} data-tab={tab.id} draggable onDragStart={event => { if (native && frame.tabs.length === 1) { event.preventDefault(); void getCurrentWindow().startDragging().catch(report); return; } event.dataTransfer.setData('application/x-canvas-tab', JSON.stringify({ scope: key, frame: frame.id, tab: tab.id })); event.dataTransfer.effectAllowed = 'move'; }} onDragEnd={event => {
+          return <div className={`cw-tab ${tab.id === canvas.id ? 'is-active' : ''}`} key={tab.id} data-tab={tab.id} draggable onDragStart={event => { if (chrome.native && frame.tabs.length === 1) { event.preventDefault(); void getCurrentWindow().startDragging().catch(report); return; } event.dataTransfer.setData('application/x-canvas-tab', JSON.stringify({ scope: key, frame: frame.id, tab: tab.id })); event.dataTransfer.effectAllowed = 'move'; }} onDragEnd={event => {
               if (event.dataTransfer.dropEffect === 'none' && (event.clientX < 0 || event.clientY < 0 || event.clientX > window.innerWidth || event.clientY > window.innerHeight)) change({ type: 'detach-tab', key, frame: frame.id, tab: tab.id });
             }} onAuxClick={event => { if (event.button === 1) { event.preventDefault(); close(tab.id); } }}>
             <button role="tab" aria-selected={tab.id === canvas.id} title={tab.kind === 'browser' ? tab.url || tab.title : tab.kind === 'web' ? tab.location : undefined} onClick={() => change({ type: 'activate-tab', key, frame: frame.id, tab: tab.id })}><Icon size={14} className={pageLoading[tab.id] ? 'ds-spin' : ''} /><span>{tab.kind === 'content' ? scope?.path.split('/').filter(Boolean).slice(-1)[0] || scope?.workspace || 'Canvas' : tab.title}</span></button>
             <button className="cw-close-tab" title={`Close ${tab.title} tab`} aria-label={`Close ${tab.title} tab`} onClick={() => close(tab.id)}><X size={12} /></button>
           </div>;
         })}</div>
-        <button className="ds-icon-button" aria-label="New tab" title="New tab · Ctrl+T · Shift for a new window" onClick={event => open(browserCanvas(), event.shiftKey)}><Plus size={16} /></button>
-        {frame.tabs.length > 1 && <button className="ds-icon-button" aria-label="Move tab to its own window" title="Move tab to its own window" onClick={() => change({ type: 'detach-tab', key, frame: frame.id, tab: canvas.id })}><ExternalLink size={15} /></button>}
-        <button className="ds-icon-button" aria-label="Reuse window across navigation" aria-pressed={!!frame.pinned} title={frame.pinned ? 'Unpin window' : 'Pin window: keep this window and view while navigating'} onClick={() => change({ type: 'pin-frame', key, frame: frame.id })}><Pin size={15} fill={frame.pinned ? 'currentColor' : 'none'} /></button>
-        <button className="ds-icon-button" aria-label="Tile canvas windows" title="Tile canvas windows" onClick={services.tile}><Columns2 size={15} /></button>
+        <button className="ds-icon-button" aria-label="New tab" title="New tab · Ctrl+T · Shift to open beside" onClick={event => open(browserCanvas(), event.shiftKey)}><Plus size={16} /></button>
+        {frame.tabs.length > 1 && <button className="ds-icon-button" aria-label="Move tab to its own canvas" title="Move tab to its own canvas" onClick={() => change({ type: 'detach-tab', key, frame: frame.id, tab: canvas.id })}><ExternalLink size={15} /></button>}
+        <button className="ds-icon-button" aria-label="Reuse window across navigation" aria-pressed={!!frame.pinned} title={frame.pinned ? 'Unpin canvas' : 'Keep this canvas and view while navigating'} onClick={() => change({ type: 'pin-frame', key, frame: frame.id })}><Pin size={15} fill={frame.pinned ? 'currentColor' : 'none'} /></button>
+        {!stage && <button className="ds-icon-button" aria-label="Tile canvas windows" title="Tile canvas windows" onClick={services.tile}><Columns2 size={15} /></button>}
         <WindowControls chrome={chrome} />
       </header>
-      {frame.tabs.filter(tab => tab.kind === 'browser').map(tab => <PageTab key={tab.id} layoutKey={key} frame={frame} canvas={tab} active={browser && tab.id === canvas.id} chromeHeight={chromeHeight} loading={!!pageLoading[tab.id]} change={change} report={report} externally={browseExternally} drag={chrome.drag} />)}
+      {browser && <PageTab key={canvas.id} layoutKey={key} frame={frame} canvas={canvas} active={!stage || focused} loading={!!pageLoading[canvas.id]} change={change} report={report} externally={browseExternally} drag={chrome.drag} />}
     </div>
     <div className="cw-content" role="tabpanel">
-      {terminal && scope ? <AppletTargetProvider target={{ mode: 'workspace', workspaceName: scope.workspace, treeName: scope.tree, treeType: scope.treeType as 'context' | 'directory', path: scope.path }}><Suspense fallback={<div className="cw-empty" role="status">Opening terminal…</div>}><TerminalApplet /></Suspense></AppletTargetProvider> : web ? <Suspense fallback={<div className="cw-empty" role="status"><Layers3 size={38} strokeWidth={1} /><p>Opening the canvas…</p></div>}><WebCanvas key={canvas.id} location={webLocation} onNavigate={webNavigate} onBack={webBack} kind={canvas.kind} windowView={windowView} open={openWeb} /></Suspense> : browser ? canvas.url ? native ? <div className="cw-page-host" aria-label={`Page ${canvas.url}`} /> : <iframe className="cw-page" src={canvas.url} title={canvas.title} sandbox="allow-scripts allow-same-origin allow-forms allow-popups" /> : <div className="cw-empty"><Globe size={36} strokeWidth={1} /><h2>A window to the web</h2><p>Enter an address above to open a website in this tab.</p></div> : null}
+      {terminal && scope ? <AppletTargetProvider target={{ mode: 'workspace', workspaceName: scope.workspace, treeName: scope.tree, treeType: scope.treeType as 'context' | 'directory', path: scope.path }}><Suspense fallback={<div className="cw-empty" role="status">Opening terminal…</div>}><TerminalApplet /></Suspense></AppletTargetProvider> : web ? <Suspense fallback={<div className="cw-empty" role="status"><Layers3 size={38} strokeWidth={1} /><p>Opening the canvas…</p></div>}><WebCanvas key={canvas.id} location={webLocation} onNavigate={webNavigate} onBack={webBack} kind={canvas.kind} windowView={windowView} open={openWeb} /></Suspense> : browser ? canvas.url ? native ? <PageHost key={canvas.id} canvas={canvas} height={chromeHeight} covered={services.covered} report={report}/> : <iframe className="cw-page" src={canvas.url} title={canvas.title} sandbox="allow-scripts allow-same-origin allow-forms allow-popups" /> : <div className="cw-empty"><Globe size={36} strokeWidth={1} /><h2>A window to the web</h2><p>Enter an address above to open a website in this tab.</p></div> : null}
     </div>
     {error && browser && <div className="ds-error" role="alert">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
   </section>;
 }, (previous, next) => previous.frame === next.frame
+  && previous.services.covered === next.services.covered
   && previous.services.scope === next.services.scope
   && (previous.services.layout?.focused === previous.frame.id) === (next.services.layout?.focused === next.frame.id)
   && previous.services.store === next.services.store
   && previous.services.report === next.services.report
   && previous.services.tile === next.services.tile);
 
+/** Only mounted, visible tabs allocate a child webview. */
+function PageHost({ canvas, height, covered, report }: { canvas: Canvas; height: number; covered: boolean; report: DesktopServices['report'] }) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = host.current;
+    const url = canvas.url;
+    if (!element || !url || covered) return;
+    let last = '';
+    let queued = 0;
+    const place = () => {
+      const rect = element.getBoundingClientRect();
+      const bounds = stage ? { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) } : undefined;
+      const signature = JSON.stringify(bounds || height);
+      if (last === signature) return;
+      last = signature;
+      if (bounds && (!bounds.width || !bounds.height || rect.left < 0 || rect.top < 0 || rect.bottom > innerHeight + 1 || rect.right > innerWidth + 1)) {
+        void pageHide(windowLabel, canvas.id).catch(report);
+        return;
+      }
+      const open = observed.get(canvas.id) !== url;
+      if (open) observed.set(canvas.id, url);
+      void (open ? pageOpen(windowLabel, canvas.id, url, height, bounds) : pageShow(windowLabel, canvas.id, height, bounds)).catch(error => {
+        observed.delete(canvas.id); report(error);
+      });
+    };
+    function schedule() {
+      cancelAnimationFrame(queued);
+      queued = requestAnimationFrame(place);
+    }
+    const observer = new ResizeObserver(schedule);
+    observer.observe(element);
+    window.addEventListener('scroll', schedule, true);
+    window.addEventListener('resize', schedule);
+    place();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('scroll', schedule, true);
+      window.removeEventListener('resize', schedule);
+      cancelAnimationFrame(queued);
+    };
+  }, [canvas.url, canvas.id, covered, height, report]);
+  useEffect(() => {
+    if (!covered) return () => { void pageHide(windowLabel, canvas.id).catch(report); };
+  }, [canvas.id, covered, report]);
+  return <div ref={host} className="cw-page-host" aria-label={`Page ${canvas.url}`}/>;
+}
+
 /** One native page webview per URL tab; the address bar lives in the chrome. */
-function PageTab({ layoutKey, frame, canvas, active, chromeHeight, loading, change, report, externally, drag }: { layoutKey: string; frame: Frame; canvas: Canvas; active: boolean; chromeHeight: number; loading: boolean; change: (action: DesktopAction) => void; report: (error: unknown) => void; externally: (url: string) => void; drag: (event: React.PointerEvent) => void }) {
+function PageTab({ layoutKey, frame, canvas, active, loading, change, report, externally, drag }: { layoutKey: string; frame: Frame; canvas: Canvas; active: boolean; loading: boolean; change: (action: DesktopAction) => void; report: (error: unknown) => void; externally: (url: string) => void; drag: (event: React.PointerEvent) => void }) {
   const [draft, setDraft] = useState(canvas.url || '');
-  const height = Math.max(40, chromeHeight);
   const address = useRef<HTMLInputElement>(null);
   useEffect(() => { if (active && !canvas.url) address.current?.focus(); }, [active, canvas.url]);
   useEffect(() => {
@@ -169,17 +219,6 @@ function PageTab({ layoutKey, frame, canvas, active, chromeHeight, loading, chan
     return () => { window.removeEventListener('keydown', keyboard); void listener?.then(unlisten => unlisten()); };
   }, [active, canvas.id, canvas.url]);
   useEffect(() => setDraft(canvas.url || ''), [canvas.url]);
-  useEffect(() => {
-    if (!native || !canvas.url || observed.get(canvas.id) === canvas.url) return;
-    observed.set(canvas.id, canvas.url);
-    void pageOpen(windowLabel, canvas.id, canvas.url, height).catch(error => { if (observed.get(canvas.id) === canvas.url) observed.delete(canvas.id); report(error); });
-  }, [canvas.url]);
-  useEffect(() => {
-    if (!native || !canvas.url) return;
-    void (active ? pageShow(windowLabel, canvas.id, height) : pageHide(windowLabel, canvas.id)).catch(report);
-  }, [active, height, !!canvas.url]);
-  useEffect(() => () => { if (native) void pageHide(windowLabel, canvas.id).catch(() => {}); }, [canvas.id]);
-  if (!active) return null;
   const action = (name: 'back' | 'forward' | 'reload' | 'stop') => { if (native && canvas.url) void pageAction(windowLabel, canvas.id, name).catch(report); };
   return <form className="cw-address" onPointerDown={drag} onSubmit={event => {
     event.preventDefault();

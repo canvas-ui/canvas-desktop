@@ -4,6 +4,11 @@ Each component folder owns its React view and CSS. Import only the shared
 `DesktopServices` contract from `shell/integration.ts`, pure operations from
 `shell/model.ts`, and the shared content primitives you actually need.
 
+`shell/Stage` composes the fullscreen host, including focus and layout for
+the current path. `shell/Switcher` previews workspaces and trees and commits
+the selected scope on Enter. `PageHost` measures visible website bounds.
+The shell hides those native views when a navigation panel or settings opens.
+
 `MainMenu` renders M0/M1/M2 in either a left or top placement. It hosts the web UI rail, section lists and entity trees and does not create native windows. `CanvasWindow` owns tabs and
 contextual content rendering. `Toolbox` owns global/context applets and dispatches
 layout operations. `Settings` modifies presentation preferences. `shell/Desktop`

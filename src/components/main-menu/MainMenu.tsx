@@ -1,5 +1,6 @@
 import { lazy, memo, Suspense, useState } from 'react';
 import { Settings2 } from 'lucide-react';
+import { stage } from '../../shell/native';
 import { pathRoute } from '../../desktop-state';
 import { routeScope, webCanvas } from '../../shell/model';
 import type { DesktopServices } from '../../shell/integration';
@@ -23,6 +24,7 @@ export const MainMenu = memo(function MainMenu(services: DesktopServices) {
     const target = routeScope(next, tree => tree === scope?.tree ? scope.treeType : tree === 'context' ? 'context' : 'directory');
     try {
       store.dispatch(target ? { type: 'navigate', scope: target, location: next } : { type: 'open-tab', canvas: webCanvas(next) });
+      if (stage) store.dispatch({ type: 'dismiss' });
     } catch (error) { report(error); }
   }
   return <div className={`mm-container ${state.menu === 'hidden' ? 'mm-hidden' : ''}`}>

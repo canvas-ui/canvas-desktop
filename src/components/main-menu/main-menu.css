@@ -6,8 +6,6 @@
 .desktop-navigation [data-shell=rail]{display:flex!important;position:static!important;height:100%!important;background:transparent!important;flex-shrink:0}
 .desktop-navigation>.fixed{display:none}
 .desktop-navigation-panel{flex:1;min-width:0;height:100%;overflow:auto;background:var(--color-card);border-radius:var(--panel-radius)}
-.ds-preview .mm-container{inset:24px auto 24px 20px;width:340px;border-radius:12px;overflow:hidden}
-.ds-preview .mm-hidden{width:76px}
 .mm-container>.cw-web:not(.is-full-bleed):not(.is-bare){padding:0}
 
 .ds-placement-top.ds-menu-m0 .desktop-navigation [data-shell=rail],.ds-placement-top.ds-menu-hidden .desktop-navigation [data-shell=rail]{flex-direction:row;width:100%;overflow-x:auto;overflow-y:hidden}

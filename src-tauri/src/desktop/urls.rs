@@ -3,10 +3,9 @@
 //! no Canvas credentials; they report titles and navigation back to the host
 //! webview of their window, which owns the tab strip and the address bar.
 //!
-//! Linux packs child webviews into the window's vertical GTK box, so the
-//! layout is "chrome on top, page below" by packing; other platforms place
-//! the page by bounds.
-use serde::Serialize;
+//! On Linux the desktop uses GTK overlays for bounded pages. Separate
+//! windows use the vertical GTK box to split chrome and content.
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Mutex};
 use tauri::{
@@ -17,8 +16,17 @@ use tauri::{
 const CHROME_MIN: f64 = 40.0;
 const CHROME_MAX: f64 = 400.0;
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct PageRect {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
 #[derive(Clone, Debug)]
 struct Tab {
+    bounds: Option<PageRect>,
     window: String,
     visible: bool,
 }
@@ -48,7 +56,7 @@ fn label(tab: &str) -> String {
 }
 
 fn canvas_window(app: &tauri::AppHandle, label: &str) -> Result<Window, String> {
-    if !label.starts_with("canvas-") {
+    if label != "main" && !label.starts_with("canvas-") {
         return Err("Web pages open inside canvas windows only.".into());
     }
     app.get_window(label)
@@ -122,7 +130,11 @@ pub async fn desktop_url_open(
     tab: String,
     url: String,
     chrome: f64,
+    bounds: Option<PageRect>,
 ) -> Result<(), String> {
+    if window == "main" && bounds.is_none() {
+        return Err("A desktop page requires bounds".into());
+    }
     let state = app.state::<UrlState>();
     let _operation = state.operations.lock().await;
     let target = crate::browser::browser_url(&url)?;
@@ -142,6 +154,7 @@ pub async fn desktop_url_open(
         state.tabs.lock().map_err(|e| e.to_string())?.insert(
             id,
             Tab {
+                bounds,
                 window: window.clone(),
                 visible: false,
             },
@@ -213,6 +226,21 @@ pub async fn desktop_url_open(
             ),
         )
         .map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    if window == "main" {
+        use gtk::prelude::*;
+        let handle = app.clone();
+        let focus_tab = tab.clone();
+        webview
+            .with_webview(move |platform| {
+                platform.inner().connect_has_focus_notify(move |view| {
+                    if view.has_focus() {
+                        let _ = handle.emit_to("main", "desktop:url-focus", &focus_tab);
+                    }
+                });
+            })
+            .map_err(|e| e.to_string())?;
+    }
     if let Err(error) = crate::tls::install(&webview) {
         let _ = webview.close();
         return Err(error);
@@ -220,6 +248,7 @@ pub async fn desktop_url_open(
     state.tabs.lock().map_err(|e| e.to_string())?.insert(
         id,
         Tab {
+            bounds,
             window: window.clone(),
             visible: false,
         },
@@ -233,7 +262,11 @@ pub async fn desktop_url_show(
     window: String,
     tab: String,
     chrome: f64,
+    bounds: Option<PageRect>,
 ) -> Result<(), String> {
+    if window == "main" && bounds.is_none() {
+        return Err("A desktop page requires bounds".into());
+    }
     let state = app.state::<UrlState>();
     let _operation = state.operations.lock().await;
     canvas_window(&app, &window)?;
@@ -242,6 +275,14 @@ pub async fn desktop_url_show(
         .lock()
         .map_err(|e| e.to_string())?
         .insert(window.clone(), chrome_height(chrome));
+    if let Some(entry) = state
+        .tabs
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get_mut(&label(&tab))
+    {
+        entry.bounds = bounds;
+    }
     show(&app, &window, &tab, true)
 }
 
@@ -299,7 +340,7 @@ fn set_visible(tabs: &mut BTreeMap<String, Tab>, window: &str, id: &str, visible
         return false;
     }
     for (key, entry) in tabs.iter_mut() {
-        if entry.window == window && (key == id || visible) {
+        if entry.window == window && (key == id || (visible && window != "main")) {
             // Hiding a background tab must not hide the active page.
             entry.visible = key == id && visible;
         }
@@ -347,20 +388,36 @@ pub(super) fn layout(app: &tauri::AppHandle, window: &str) -> Result<(), String>
     let size = host.inner_size().map_err(|e| e.to_string())?;
     let page_height = (size.height as f64 / scale - chrome).max(1.0);
     let page_width = size.width as f64 / scale;
-    if let Some(ui) = app.get_webview(window) {
-        pack(&ui, !any_visible, chrome);
+    if window != "main" {
+        if let Some(ui) = app.get_webview(window) {
+            pack(&ui, !any_visible, chrome);
+        }
     }
     for (id, tab) in tabs {
         let Some(webview) = app.get_webview(&id) else {
             continue;
         };
         if tab.visible {
-            pack(&webview, true, 0.0);
+            #[cfg(not(target_os = "linux"))]
+            let bounds = tab.bounds.unwrap_or(PageRect {
+                x: 0,
+                y: chrome.round() as u32,
+                width: page_width.round() as u32,
+                height: page_height.round() as u32,
+            });
+            if let Some(rect) = tab.bounds {
+                #[cfg(target_os = "linux")]
+                stage_page(&webview, rect);
+                #[cfg(not(target_os = "linux"))]
+                let _ = rect;
+            } else {
+                pack(&webview, true, 0.0);
+            }
             #[cfg(not(target_os = "linux"))]
             webview
                 .set_bounds(tauri_runtime::dpi::Rect {
-                    position: LogicalPosition::new(0.0, chrome).into(),
-                    size: LogicalSize::new(page_width, page_height).into(),
+                    position: LogicalPosition::new(bounds.x as f64, bounds.y as f64).into(),
+                    size: LogicalSize::new(bounds.width as f64, bounds.height as f64).into(),
                 })
                 .map_err(|e| e.to_string())?;
             webview.show().map_err(|e| e.to_string())?;
@@ -370,6 +427,45 @@ pub(super) fn layout(app: &tauri::AppHandle, window: &str) -> Result<(), String>
     }
     let _ = (page_width, page_height);
     Ok(())
+}
+
+/// A fullscreen host stays at its full allocation. Overlay children occupy
+/// measured CSS rectangles and never participate in sizing the shell.
+#[cfg(target_os = "linux")]
+fn stage_page(webview: &Webview, bounds: PageRect) {
+    use gtk::prelude::*;
+    let _ = webview.with_webview(move |platform| {
+        let view = platform.inner();
+        if let Some(parent) = view.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+            let overlay = parent
+                .children()
+                .into_iter()
+                .find_map(|child| child.downcast::<gtk::Overlay>().ok())
+                .unwrap_or_else(|| {
+                    let overlay = gtk::Overlay::new();
+                    if let Some(host) = parent.children().first() {
+                        parent.remove(host);
+                        overlay.add(host);
+                    }
+                    parent.pack_start(&overlay, true, true, 0);
+                    overlay.show();
+                    overlay
+                });
+            parent.remove(&view);
+            overlay.add_overlay(&view);
+        }
+        let Some(window) = view.toplevel() else {
+            return;
+        };
+        let area = window.allocation();
+        view.set_halign(gtk::Align::Fill);
+        view.set_valign(gtk::Align::Fill);
+        view.set_margin_start(bounds.x as i32);
+        view.set_margin_top(bounds.y as i32);
+        view.set_margin_end((area.width() - bounds.x as i32 - bounds.width as i32).max(0));
+        view.set_margin_bottom((area.height() - bounds.y as i32 - bounds.height as i32).max(0));
+        view.set_size_request(1, 1);
+    });
 }
 
 /// WebKit's natural height follows its document, so GTK packing alone can give
@@ -504,6 +600,7 @@ mod tests {
             (
                 "a".into(),
                 Tab {
+                    bounds: None,
                     window: "one".into(),
                     visible: true,
                 },
@@ -511,6 +608,7 @@ mod tests {
             (
                 "b".into(),
                 Tab {
+                    bounds: None,
                     window: "one".into(),
                     visible: false,
                 },
@@ -518,6 +616,7 @@ mod tests {
             (
                 "c".into(),
                 Tab {
+                    bounds: None,
                     window: "two".into(),
                     visible: true,
                 },

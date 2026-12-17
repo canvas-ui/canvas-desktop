@@ -18,19 +18,40 @@ pub(super) fn install(window: &tauri::Window) {
         let shift = mods.contains(M::SHIFT_MASK);
         let alt = mods.contains(M::MOD1_MASK);
         let k = event.keyval();
-        let browser = app
+        let (stage, browser) = app
             .state::<super::DesktopState>()
             .request
             .lock()
             .ok()
             .and_then(|request| {
                 request.as_ref().map(|request| {
-                    request.frames.iter().any(|frame| {
-                        frame.kind == "browser" && super::label(&app, request, &frame.id) == label
-                    })
+                    let stage = request.stage && label == "main";
+                    (
+                        stage,
+                        request.frames.iter().any(|frame| {
+                            frame.kind == "browser"
+                                && if stage {
+                                    frame.id == request.focused
+                                } else {
+                                    super::label(&app, request, &frame.id) == label
+                                }
+                        }),
+                    )
                 })
             })
-            .unwrap_or(false);
+            .unwrap_or_default();
+        if stage && alt && !ctrl && (k == key::Left || k == key::Right) {
+            let _ = app.emit_to(
+                &label,
+                "desktop:action",
+                if k == key::Left {
+                    "cycle-menu"
+                } else {
+                    "previous-context"
+                },
+            );
+            return glib::Propagation::Stop;
+        }
         let action = if ctrl && !alt {
             match k {
                 key::t | key::T if shift => Some("reopen-tab".to_string()),

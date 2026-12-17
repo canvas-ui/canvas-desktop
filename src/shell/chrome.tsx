@@ -1,7 +1,8 @@
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Minus, Square, X, Copy } from 'lucide-react';
-import { native } from './native';
+import { native as tauri, stage } from './native';
+const native = tauri && !stage;
 
 // Every native surface is frameless: the component draws the title bar and
 // the window manager still owns moving, resizing and maximizing through the

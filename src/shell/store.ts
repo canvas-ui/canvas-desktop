@@ -21,7 +21,7 @@ function share<T>(previous: T, next: T): T {
 
 // The server namespace is supplied by web-session. Account IDs isolate layouts
 // between people who sign into the same server on this device.
-export function createDesktopStore(account: string, channel?: StoreChannel) {
+export function createDesktopStore(account: string, channel?: StoreChannel, stage = false) {
   const key = `desktop.shell.v2:${account}`;
   const storage = localStorage;
   let state = initialState();
@@ -62,7 +62,8 @@ export function createDesktopStore(account: string, channel?: StoreChannel) {
   };
   const commit = (command: DesktopCommand) => {
     if (error) throw new Error(error);
-    const next = validateState(desktopAction(state, command));
+    let next = validateState(desktopAction(state, command));
+    if (stage && next.scope !== state.scope) next = { ...next, menu: 'hidden', toolbox: { ...next.toolbox, open: false } };
     if (next === state) return false;
     const raw = JSON.stringify(next);
     if (raw === serialized) return false;

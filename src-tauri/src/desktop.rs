@@ -42,6 +42,7 @@ pub fn init(app: &tauri::AppHandle) {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
+    stage: bool,
     browser_tabs: Vec<String>,
     namespace: String,
     scope: String,
@@ -339,6 +340,14 @@ pub async fn desktop_sync(app: tauri::AppHandle, request: Request) -> Result<boo
         .is_none_or(|old| old.browser_tabs != request.browser_tabs)
     {
         urls::retain(&app, &request.browser_tabs).await?;
+    }
+    if request.stage {
+        if previous.as_ref().is_none_or(|old| !old.stage) {
+            let main = app.get_window("main").ok_or("Desktop is unavailable")?;
+            main.set_fullscreen(true).map_err(|e| e.to_string())?;
+        }
+        *state.request.lock().map_err(|e| e.to_string())? = Some(request);
+        return Ok(false);
     }
     if let Some(old) = previous
         .as_ref()
@@ -837,6 +846,7 @@ pub async fn desktop_hide_surfaces(app: tauri::AppHandle) -> Result<(), String> 
     let state = app.state::<DesktopState>();
     let _operation = state.operations.lock().await;
     *state.prepared.lock().map_err(|e| e.to_string())? = None;
+    urls::retain(&app, &[]).await?;
     geometry::save_all(&app)?;
     for window in app.windows().values() {
         geometry::unbind(window)?;
@@ -854,6 +864,7 @@ pub async fn desktop_hide_surfaces(app: tauri::AppHandle) -> Result<(), String> 
         .lock()
         .map_err(|e| e.to_string())? = None;
     if let Some(main) = app.get_webview_window("main") {
+        main.set_fullscreen(false).map_err(|e| e.to_string())?;
         main.set_size(tauri::LogicalSize::new(900.0, 800.0))
             .map_err(|e| e.to_string())?;
         main.show().map_err(|e| e.to_string())?;
@@ -989,7 +1000,7 @@ mod tests {
     #[test]
     fn metadata_and_ordinary_focus_do_not_reconcile_geometry() {
         let old: Request = serde_json::from_value(serde_json::json!({
-            "browserTabs": [], "namespace": "account", "scope": "context", "frames": [
+            "stage": false, "browserTabs": [], "namespace": "account", "scope": "context", "frames": [
                 {"id":"one", "kind":"content", "title":"Canvas", "pinned":false},
                 {"id":"two", "kind":"content", "title":"Canvas", "pinned":false}
             ], "focused":"one", "arrangement":"columns", "gap":16,

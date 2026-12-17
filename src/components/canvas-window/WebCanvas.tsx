@@ -78,7 +78,7 @@ export default memo(function WebCanvas({ location, onNavigate, onBack, open, men
     return () => observer.disconnect();
   }, []);
   const hostedView = useMemo(() => {
-    const schemas: Partial<Record<CanvasKind, string>> = { emails: 'data/schema/message/email', messages: 'data/schema/message', notes: 'data/schema/note', files: 'data/schema/file', tabs: 'data/schema/tab' };
+    const schemas: Partial<Record<CanvasKind, string>> = { emails: 'data/schema/message/email', tasks: 'data/schema/task', messages: 'data/schema/message', notes: 'data/schema/note', files: 'data/schema/file', tabs: 'data/schema/tab' };
     return windowView ? { ...windowView, compact, schema: kind ? schemas[kind] : undefined } : null;
   }, [windowView, compact, kind]);
   const loc = useMemo<Location>(() => {

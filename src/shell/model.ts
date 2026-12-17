@@ -1,11 +1,12 @@
-import { newCanvas, type Canvas, type CanvasKind, pathRoute } from '../desktop-state.ts';
+import { kinds, newCanvas, type Canvas, type CanvasKind, pathRoute } from '../desktop-state.ts';
 
 export type Scope = { mode: 'explorer'; workspace: string; tree: string; treeType: string; path: string };
 export type Frame = { id: string; tabs: Canvas[]; active: string; pinned?: boolean };
-export type Layout = { frames: Frame[]; focused: string; arrangement: 'columns' | 'grid' | 'focus' };
+export type Layout = { split?: number; frames: Frame[]; focused: string; arrangement: 'columns' | 'grid' | 'focus' };
 export type DesktopState = {
   version: 2;
   scope?: Scope;
+  previous?: Scope;
   layouts: Record<string, Layout>;
   menu: 'hidden' | 'm2' | 'm1' | 'm0';
   placement: 'left' | 'top';
@@ -41,8 +42,8 @@ export function navigate(state: DesktopState, scope: Scope, initialFrame?: Frame
   const target = layouts[key];
   const frames = [...pinned, ...(target?.frames || [])];
   if (!target && !frames.length) frames.push(initialFrame || createFrame());
-  layouts[key] = { frames, focused: pinned.find(frame => frame.id === previous?.focused)?.id || target?.focused || frames[0]?.id || '', arrangement: target?.arrangement || previous?.arrangement || 'columns' };
-  return { ...state, scope, menu: 'm2', layouts };
+  layouts[key] = { ...target, frames, focused: pinned.find(frame => frame.id === previous?.focused)?.id || target?.focused || frames[0]?.id || '', arrangement: target?.arrangement || previous?.arrangement || 'columns' };
+  return { ...state, scope, ...(state.scope && { previous: state.scope }), menu: 'm2', layouts };
 }
 /** Navigate the tree while preserving page query/hash state in the destination tab. */
 export function navigateLocation(state: DesktopState, scope: Scope, location: string, frameId?: string, tabId?: string, initialFrame?: Frame): DesktopState {
@@ -157,18 +158,19 @@ export function validateState(value: DesktopState): DesktopState {
   if (!['hidden', 'm2', 'm1', 'm0'].includes(value.menu) || !['left', 'top'].includes(value.placement) || ![8, 16, 24].includes(value.gap)
     || typeof value.autoTile !== 'boolean'
     || !value.toolbox || typeof value.toolbox.open !== 'boolean' || !['context', 'global'].includes(value.toolbox.mode) || !['tools', 'agents'].includes(value.toolbox.page)) throw new Error('Invalid desktop preferences. Your saved layout has been left untouched.');
-  if (value.scope && (value.scope.mode !== 'explorer' || !['workspace', 'tree', 'treeType', 'path'].every(key => typeof value.scope![key as keyof Scope] === 'string'))) throw new Error('Invalid saved location.');
+  for (const scope of [value.scope, value.previous]) if (scope && (scope.mode !== 'explorer' || !['workspace', 'tree', 'treeType', 'path'].every(key => typeof scope[key as keyof Scope] === 'string'))) throw new Error('Invalid saved location.');
   if (value.closedTabs !== undefined && (!Array.isArray(value.closedTabs) || value.closedTabs.some(row => !row || typeof row.key !== 'string' || typeof row.frame !== 'string' || !row.tab || typeof row.tab.id !== 'string' || !Number.isInteger(row.index)))) throw new Error('Invalid recently closed tabs.');
   const ids = new Set<string>();
   for (const [key, layout] of Object.entries(value.layouts)) {
     if (!layout || !Array.isArray(layout.frames) || !['columns', 'grid', 'focus'].includes(layout.arrangement)) throw new Error('Invalid saved canvas layout.');
+    if (layout.split !== undefined && (!Number.isFinite(layout.split) || layout.split < 20 || layout.split > 80)) throw new Error('Invalid canvas split.');
     for (const frame of layout.frames) {
       if (frame?.pinned !== undefined && typeof frame.pinned !== 'boolean') throw new Error('Invalid canvas pin.');
       if (!frame || typeof frame.id !== 'string' || ids.has(frame.id) || !Array.isArray(frame.tabs) || !frame.tabs.length) throw new Error('Invalid saved canvas window.');
       ids.add(frame.id);
       const tabIds = new Set<string>();
       for (const tab of frame.tabs) {
-        if (!tab || typeof tab.id !== 'string' || tabIds.has(tab.id) || typeof tab.title !== 'string' || !['content', 'emails', 'messages', 'notes', 'files', 'tabs', 'browser', 'web', 'terminal'].includes(tab.kind)) throw new Error('Invalid saved canvas tab.');
+        if (!tab || typeof tab.id !== 'string' || tabIds.has(tab.id) || typeof tab.title !== 'string' || !kinds.includes(tab.kind)) throw new Error('Invalid saved canvas tab.');
         if (tab.documentLayout !== undefined && !['card', 'table', 'tile'].includes(tab.documentLayout)) throw new Error('Invalid document layout.');
         if (tab.view !== undefined && (!tab.view || typeof tab.view.id !== 'string' || typeof tab.view.name !== 'string' || !['documents', 'columns', 'app'].includes(tab.view.kind))) throw new Error('Invalid content view.');
         tabIds.add(tab.id);

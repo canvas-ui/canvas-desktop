@@ -73,7 +73,8 @@ async fn desktop_test_widget(
         let mut nodes = Vec::new();
         while let Some(view) = widget {
             let allocation = view.allocation();
-            nodes.push(serde_json::json!({"type":view.type_().name(),"height":allocation.height(),"y":allocation.y(),"request":view.height_request(),"expand":view.property::<bool>("vexpand"),"visible":view.is_visible()}));
+            let (x,y) = view.toplevel().and_then(|root| view.translate_coordinates(&root,0,0)).unwrap_or_default();
+            nodes.push(serde_json::json!({"type":view.type_().name(),"width":allocation.width(),"x":x,"height":allocation.height(),"y":y,"request":view.height_request(),"expand":view.property::<bool>("vexpand"),"visible":view.is_visible()}));
             widget = view.parent();
         }
         let _ = sender.try_send(serde_json::json!(nodes));
@@ -127,7 +128,9 @@ pub fn run() {
         ])
         .on_window_event(crate::desktop::window_event)
         .setup(move |app| {
-            let seed = format!("localStorage.setItem('canvas.desktop.connection',JSON.stringify({{url:{url:?}}}));localStorage.setItem('canvas.desktop.session:'+encodeURIComponent({url:?})+':authToken','canvas-test-token');");
+            let stage = std::env::var("CANVAS_DESKTOP_SMOKE_STAGE").is_ok();
+            let presentation = if stage { "stage" } else { "windows" };
+            let seed = format!("localStorage.setItem('canvas.desktop.connection',JSON.stringify({{url:{url:?}}}));localStorage.setItem('canvas.desktop.session:'+encodeURIComponent({url:?})+':authToken','canvas-test-token');localStorage.setItem('canvas.desktop.session:'+encodeURIComponent({url:?})+':desktop.presentation','{presentation}');");
             let expected: serde_json::Value = serde_json::from_str(&std::env::var("CANVAS_DESKTOP_SMOKE_EXPECTED").unwrap_or("null".into()))?;
             let window_manager = std::env::var("CANVAS_DESKTOP_SMOKE_WM").as_deref() == Ok("1");
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
@@ -136,7 +139,7 @@ pub fn run() {
                 .initialization_script(seed)
                 .initialization_script(format!("window.__NATIVE_GEOMETRY_EXPECTED__ = {expected};"))
                 .initialization_script(format!("window.__NATIVE_SMOKE_WM__ = {window_manager};"))
-                .initialization_script(include_str!("../../tests/native-shell.js"))
+                .initialization_script(if stage { include_str!("../../tests/native-stage.js") } else { include_str!("../../tests/native-shell.js") })
                 .build()?;
             Ok(())
         })

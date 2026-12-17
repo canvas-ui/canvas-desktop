@@ -1,9 +1,8 @@
 # canvas · desktop
 
-The desktop foundation is a small, context-first Tauri shell. The main menu,
-canvas windows, and toolbox are independent components and native surfaces.
-The full `canvas-web` application is still bundled for management screens and
-advanced editors, but it is loaded only when you open a web route.
+Canvas Desktop opens one fullscreen Tauri window after sign-in. Choose a
+workspace and a path to restore that location’s canvases, tabs and focus.
+The desktop hosts the same document views, editors and widgets as canvas-web.
 
 ## Run
 
@@ -16,9 +15,34 @@ pnpm run tauri dev
 ```
 
 Choose a saved remote or a server, then sign in with email/password or an API
-token. “More sign-in options” opens the shared web login. The main menu becomes
-a compact native window; one content canvas opens for the selected tree path,
-and the toolbox has its own launcher window beside it. Closing the main menu
+token. “More sign-in options” opens the shared web login. For a browser
+preview, run `pnpm dev` and open http://localhost:1420.
+
+## Fullscreen desktop
+
+- **Alt+Left** opens the current tree. Press again to choose a workspace.
+  Type to filter by name or full path, use **↑ / ↓** to select and **Enter**
+  to open. **Alt+W / Alt+E** cycle through the workspace's trees while the
+  switcher is open. **Escape** cancels. Selecting an inactive workspace starts it.
+- **Alt+Right** returns to the previous context. Press again to switch back.
+  These shortcuts work inside Canvas. The top bar provides mouse controls.
+- **Ctrl+Alt+Space** toggles the toolbox. For a two-pane overview open Email
+  with **as tab** checked, then uncheck it and open Tasks. Drag the divider,
+  focus it and use the arrow keys, or double-click to reset. The two-column
+  split, active tabs and focused canvas are saved per path on this device.
+- The canvas selector in the top bar switches focus, including in Focus layout.
+  Use the hamburger menu for the full web navigation rail and settings for
+  presentation preferences. Switching presentation reloads the desktop.
+- The previous content layout stays mounted with effects suspended for up
+  to four panes, excluding browser and terminal layouts. Website tabs load
+  on demand. Four hidden website views can stay warm. Older tabs reopen
+  from their URL, so unsaved web forms may be lost. On Linux, native WebKit
+  views occupy measured GTK overlay rectangles and hide for shell panels.
+
+## Separate windows
+
+Select **Desktop settings → Presentation → Separate windows** for independent
+native canvases, a compact menu and a floating toolbox. Closing the menu
 keeps the tray running. The tray provides menu, mounts, minimize all, settings,
 logout, restart UI, and two quit controls. **Quit** leaves mounts running.
 **Quit and unmount all mounts (N)** stops desktop-managed mount processes and
@@ -41,12 +65,7 @@ desktop context; any other route (a document, settings, agents) turns the tab
 into a *web tab* with its own location and back stack. "Open to the side" from
 any webui list opens a desktop tab, or a new window on shift.
 
-`pnpm dev` also provides a browser preview at `http://localhost:1420`. In this
-preview, native windows are represented as panels in one desktop. It uses the
-same components, state, and real server queries. Test data is only provided by
-the verification fixture, never by the application.
-
-## Working with contexts
+### Working with separate windows
 
 - M0 is the application menu; M1 lists workspaces; M2 navigates a workspace tree.
 - Selecting a path restores its windows, tabs, active tabs, and arrangement.
@@ -121,9 +140,8 @@ See [component integration](src/components/README.md) for extension details.
 agents, not a running MCP server. Snapshots contain layout state, not credentials
 or document bodies. External browser windows have no Canvas surface capabilities.
 
-This foundation does **not** yet assign windows to KDE/GNOME virtual desktops,
-provide a remote-control PWA/phone pairing, sync layouts between devices, or
-implement context-bound mode. Wayland positioning remains subject to the
+Phone pairing, cross-device layout sync and context-bound system browsers
+are outside this prototype. Wayland positioning remains subject to the
 compositor. Multi-monitor math is tested; real mixed-DPI, hot-plug, and
 KDE/GNOME workspace behavior still need desktop-session validation.
 
@@ -131,7 +149,7 @@ KDE/GNOME workspace behavior still need desktop-session validation.
 
 Menu, tab, and toolbox state changes happen locally, without waiting for Rust or
 HTTP. Pages, applets, editors and the full web application load on demand.
-One hidden renderer preloads the shared UI for the next canvas. It stays unbound
+In separate-window mode one hidden renderer preloads the shared UI for the next canvas. It stays unbound
 until needed, loads no documents, and starts no applets. Logical frame IDs retain
 their geometry across renderer assignment and process restarts.
 Native layout actions have one authoritative writer in the menu host, with
@@ -156,14 +174,20 @@ cargo test --lib
 cargo build --features desktop-smoke-test --example desktop-smoke
 cd ..
 node scripts/check-shell.mjs --native
+node scripts/check-shell.mjs --native --stage --window-manager
+node scripts/check-shell.mjs --native --stage --wayland
 ```
 
 Browser checks use a local fixture server and headless Chrome. They cover login,
 server isolation, scoped queries, per-path restoration, tabs, detach/close,
-search, both menu placements, a narrow toolbox, and the shared-web handoff.
+keyboard navigation, split restoration, a narrow toolbox, and the shared-web handoff.
 Screenshots are written to `/tmp/canvas-desktop-foundation.png`,
-`/tmp/canvas-desktop-top-menu.png`, and `/tmp/canvas-desktop-toolbox-mobile.png`.
-The native smoke test uses real Tauri/WebKit windows in Xvfb with a temporary
+and `/tmp/canvas-desktop-toolbox-mobile.png`.
+The stage checks use Xvfb with xfwm4 or virtual KWin Wayland. They check
+native page bounds and visibility after a split resize, menu reveal, context
+switch and return. A 30-tab collection exercises lazy loading and eviction.
+
+The separate-window smoke test uses real Tauri/WebKit windows in Xvfb with a temporary
 Canvas home, and exercises surface creation, context hide/restore, tabs,
 toolbox state, and geometry persistence. It requires Linux Xvfb/dbus-run-session.
 It checks exact bounds through context/panel changes and a full process restart,

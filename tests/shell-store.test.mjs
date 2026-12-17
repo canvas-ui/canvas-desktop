@@ -147,3 +147,25 @@ test('a native focus action reaches the owner even when the window snapshot stil
   assert.deepEqual(child.store.get(), main.store.get());
   main.close(); child.close();
 });
+
+test('fullscreen navigation keeps split, focus and tab selection for each path across restart', () => {
+  storage();
+  const store = createDesktopStore('test', undefined, true);
+  const key = scopeKey(scope);
+  store.dispatch({ type: 'navigate', scope });
+  store.dispatch({ type: 'open-canvas', kind: 'emails', asTab: true });
+  store.dispatch({ type: 'open-canvas', kind: 'tasks' });
+  store.dispatch({ type: 'split', key, percent: 63 });
+  const first = store.get().layouts[key];
+  store.dispatch({ type: 'navigate', scope: { ...scope, path: '/projects' } });
+  assert.equal(store.get().menu, 'hidden');
+  const restarted = createDesktopStore('test', undefined, true);
+  restarted.dispatch({ type: 'navigate', scope: restarted.get().previous });
+  assert.deepEqual(restarted.get().layouts[key], first);
+  assert.equal(first.split, 63);
+  assert.equal(first.frames[0].active, first.frames[0].tabs[1].id);
+  assert.equal(first.focused, first.frames[1].id);
+  assert.equal(restarted.get().previous.path, '/projects');
+  restarted.dispatch({ type: 'split', key, percent: 103 });
+  assert.equal(restarted.get().layouts[key].split, 80);
+});

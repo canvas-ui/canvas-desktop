@@ -5,7 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type CSSProp
 import { CanvasApiClient } from '@augmentd-labs/canvas-api-client';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { ArrowRight, ArrowUpRight, Layers3, Plus, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, X } from 'lucide-react';
 import { MainMenu } from '../components/main-menu/MainMenu';
 import { Toolbox } from '../components/toolbox/Toolbox';
 import { CanvasWindow } from '../components/canvas-window/CanvasWindow';
@@ -13,9 +13,10 @@ import { Settings } from '../components/settings/Settings';
 import { createStoreChannel } from './store-channel';
 import type { TabAction } from './model';
 import { createDesktopStore, useDesktopState } from './store';
-import { scopeKey, scopeUrl, type Scope } from './model';
+import { scopeKey, type Scope } from './model';
 import type { DesktopServices, DesktopWidget } from './integration';
-import { native, surface, windowLabel, syncWindows, tileWindows, stopWindows } from './native';
+import { Stage } from './Stage';
+import { stage, native, surface, windowLabel, syncWindows, tileWindows, stopWindows } from './native';
 import { installAutomation } from './automation';
 import './desktop.css';
 
@@ -84,7 +85,7 @@ function Login({ client, url, error: initialError, connected, changeServer }: { 
   return <main className="ds-auth"><div className="ds-auth-brand">canvas<span>.</span></div><span className="cw-eyebrow">A PLACE FOR EVERYTHING</span><h1>Make room for your work.</h1><p>Your notes, files, and conversations.<br />Together, wherever your focus goes.</p><form onSubmit={event => { event.preventDefault(); void login(); }}><h2>Welcome back</h2>{tokenMode ? <label>API token<input required type="password" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} /></label> : <><label>Email<input type="email" required autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} /></label><label>Password<input type="password" required autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label></>}{error && <p className="ds-error" role="alert">{error}</p>}<button className="ds-primary" disabled={busy}>{busy ? 'Signing in…' : 'Enter your space'}<ArrowRight size={16} /></button><button type="button" className="ds-text-button" onClick={() => setTokenMode(value => !value)}>{tokenMode ? 'Sign in with email' : 'Use an API token'}</button><a className="ds-text-button" href="/login">More sign-in options <ArrowUpRight size={12} /></a></form><button className="ds-auth-server" onClick={changeServer}>{new URL(url).host} · Change server</button></main>;
 }
 function Workspace({ client, account, logout, changeServer }: { client: CanvasApiClient; account: Account; logout: () => void; changeServer: () => void }) {
-  const store = useMemo(() => createDesktopStore(account.id, native ? createStoreChannel(JSON.stringify([client.baseUrl, account.id]), surface === 'desktop') : undefined), [account.id, client.baseUrl]);
+  const store = useMemo(() => createDesktopStore(account.id, native && !stage ? createStoreChannel(JSON.stringify([client.baseUrl, account.id]), surface === 'desktop') : undefined, stage), [account.id, client.baseUrl]);
   const terminals = useMemo(() => native ? createTerminalTransport(JSON.stringify([client.baseUrl, account.id])) : null, [client.baseUrl, account.id]);
   const state = useDesktopState(store);
   const [error, setError] = useState(store.error());
@@ -114,7 +115,7 @@ function Workspace({ client, account, logout, changeServer }: { client: CanvasAp
   const openSettings = useCallback(() => setSettings(true), []);
   const openMounts = useCallback(() => setMounts(true), []);
   const nativeKey = JSON.stringify([Object.values(state.layouts).flatMap(layout => layout.frames.flatMap(frame => frame.tabs.filter(tab => tab.kind === 'browser').map(tab => tab.id))), state.scope, layout?.frames.map(frame => [frame.id, frame.active, frame.pinned, frame.tabs.map(tab => [tab.id, tab.kind]), frame.tabs.find(tab => tab.id === frame.active)?.title]), layout?.focused, layout?.arrangement, state.gap, state.autoTile, state.placement, state.menu, state.toolbox.open]);
-  const services: DesktopServices = { client, store, state, scope, layout, account: account.email || account.id, native, report, settings: openSettings, mounts: openMounts, logout, changeServer, tile };
+  const services: DesktopServices = { client, store, state, scope, layout, account: account.email || account.id, covered: stage && (settings || mounts || state.menu !== 'hidden' || state.toolbox.open), native, report, settings: openSettings, mounts: openMounts, logout, changeServer, tile };
   useEffect(() => () => store.dispose(), [store]);
   useEffect(() => installAutomation(store), [store]);
   useEffect(() => { if (query.get('action') === 'logout') logout(); }, []);
@@ -139,8 +140,16 @@ function Workspace({ client, account, logout, changeServer }: { client: CanvasAp
   }, [nativeKey, store]);
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
-      if (event.repeat) return;
+      if (event.repeat || event.isComposing || (stage && document.querySelector('[aria-modal=true]'))) return;
       try {
+        if (stage && event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowLeft', 'ArrowRight'].includes(event.code)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          const current = store.get();
+          if (event.code === 'ArrowLeft') store.dispatch({ type: 'menu', mode: current.menu === 'hidden' ? 'show' : 'cycle' });
+          else if (current.previous) store.dispatch({ type: 'navigate', scope: current.previous });
+          return;
+        }
         const action = surface === 'toolbox' ? undefined : tabShortcut(event);
         if (action && !['address', 'reload', 'back', 'forward'].includes(action)) { event.preventDefault(); store.dispatch({ type: 'shortcut', action: action as TabAction, frame: frameId || undefined }); return; }
         if (event.ctrlKey && event.altKey && /^Digit[012]$/.test(event.code)) { event.preventDefault(); store.dispatch({ type: 'preferences', patch: { menu: `m${event.code.slice(-1)}` as typeof state.menu } }); if (native) void invoke('desktop_reveal_menu').catch(report); }
@@ -150,20 +159,24 @@ function Workspace({ client, account, logout, changeServer }: { client: CanvasAp
         else if (event.key === 'Escape') { setSettings(false); setMounts(false); store.dispatch({ type: 'dismiss' }); }
       } catch (e) { report(e); }
     };
-    window.addEventListener('keydown', keyboard);
-    if (!native) return () => window.removeEventListener('keydown', keyboard);
+    window.addEventListener('keydown', keyboard, stage);
+    if (!native) return () => window.removeEventListener('keydown', keyboard, stage);
     const listeners = [listen<string>('desktop:tab-action', ({ payload }) => { if (!['address', 'reload', 'back', 'forward'].includes(payload)) { try { store.dispatch({ type: 'shortcut', action: payload as TabAction, frame: frameId || undefined }); } catch (error) { report(error); } } }, { target: windowLabel }), listen<string>('desktop:error', ({ payload }) => report(payload), { target: windowLabel }), listen<string>('desktop:action', ({ payload }) => {
-      if (payload === 'settings') setSettings(true);
+      if (payload === 'previous-context') {
+        const previous = store.get().previous;
+        if (previous) store.dispatch({ type: 'navigate', scope: previous });
+      }
+      else if (payload === 'settings') setSettings(true);
       else if (payload === 'mounts') setMounts(true);
       else if (payload === 'logout') logout();
-      else if (['m0', 'm1', 'm2', 'cycle-menu'].includes(payload)) store.dispatch(payload === 'cycle-menu' ? { type: 'menu', mode: 'cycle' } : { type: 'preferences', patch: { menu: payload as typeof state.menu } });
+      else if (['m0', 'm1', 'm2', 'cycle-menu'].includes(payload)) store.dispatch(payload === 'cycle-menu' ? { type: 'menu', mode: stage && store.get().menu === 'hidden' ? 'show' : 'cycle' } : { type: 'preferences', patch: { menu: payload as typeof state.menu } });
       else if (payload === 'menu') store.dispatch({ type: 'menu', mode: 'toggle' });
     }, { target: windowLabel }), listen('desktop:close', () => {
       if (surface === 'canvas') store.dispatch({ type: 'close-frame', key, frame: frameId || '' });
     }, { target: windowLabel }), listen('desktop:focused', () => {
       if (surface === 'canvas') { try { store.dispatch({ type: 'focus-frame', frame: frameId || '' }); } catch (error) { report(error); } }
     }, { target: windowLabel })];
-    return () => { window.removeEventListener('keydown', keyboard); listeners.forEach(promise => { void promise.then(unlisten => unlisten()).catch(report); }); };
+    return () => { window.removeEventListener('keydown', keyboard, stage); listeners.forEach(promise => { void promise.then(unlisten => unlisten()).catch(report); }); };
   }, [store, key, frameId]);
   const frame = surface === 'canvas' ? layout?.frames.find(frame => frame.id === frameId) : undefined;
   const [preparedReady, setPreparedReady] = useState(false);
@@ -173,19 +186,12 @@ function Workspace({ client, account, logout, changeServer }: { client: CanvasAp
     void Promise.all([import('../components/canvas-window/WebCanvas'), import('@web/pages/workspaces/[workspaceName]')]).then(() => { if (active) setPreparedReady(true); }).catch(report);
     return () => { active = false; };
   }, [!!frame, report]);
-  const visibleFrames = layout?.arrangement === 'focus' ? layout.frames.filter(frame => frame.pinned || frame.id === layout.focused) : layout?.frames || [];
-  return <TerminalTransportContext.Provider value={terminals}><div data-frame={frameId || undefined} data-prepared={preparedReady && !frame ? 'true' : undefined} className={`ds-root ds-surface-${surface} ${native ? 'ds-native' : 'ds-preview'} ds-menu-${state.menu} ds-placement-${state.placement} ${state.toolbox.open ? 'ds-toolbox-open' : ''}`} style={{ '--ds-gap': `${state.gap}px` } as CSSProperties} onClickCapture={event => {
+  return <TerminalTransportContext.Provider value={terminals}><div data-frame={frameId || undefined} data-prepared={preparedReady && !frame ? 'true' : undefined} className={`ds-root ds-surface-${surface} ${stage ? 'ds-full' : 'ds-native'} ds-menu-${state.menu} ds-placement-${state.placement} ${state.toolbox.open ? 'ds-toolbox-open' : ''}`} style={{ '--ds-gap': `${state.gap}px` } as CSSProperties} onClickCapture={event => {
     if (!native || (event.target as Element).closest('.cw-web')) return;
     const link = (event.target as Element).closest('a[href^="/"]');
     if (link) { event.preventDefault(); void invoke('desktop_open_web', { path: link.getAttribute('href') }).catch(report); }
   }}>
-    {surface === 'canvas' ? frame ? <CanvasWindow frame={frame} services={services} /> : <div className="ds-empty">This canvas has been closed.</div> : surface === 'toolbox' ? <Toolbox {...services} /> : <>
-      <MainMenu {...services} />
-      {!native && <main className="ds-stage"><header className="ds-stage-heading"><div><span className="cw-eyebrow">A SPACE THAT FOLLOWS YOUR FOCUS</span><span className="ds-stage-location">{scope ? scopeUrl(scope) : 'Welcome to your desktop'}</span></div><span className="ds-local-label"><span className="ds-live-dot" /> Saved on this device</span></header><div className={`ds-canvas-stage ds-arrangement-${layout?.arrangement || 'columns'} ds-count-${visibleFrames.length}`}>
-        {visibleFrames.length ? visibleFrames.map(frame => <CanvasWindow key={frame.id} frame={frame} services={services} />) : <div className="ds-empty"><Layers3 size={44} strokeWidth={1} /><h1>Space for what matters.</h1><p>{scope ? 'Your layout is empty. Bring a canvas into focus.' : 'Choose a workspace to bring its content into focus.'}</p>{scope && <button className="ds-primary" onClick={() => store.dispatch({ type: 'open-canvas', key, kind: 'content' })}><Plus size={15} /> Open a canvas</button>}</div>}
-      </div><footer className="ds-stage-footer"><span>canvas <span> / </span> your context, collected</span><button onClick={changeServer}>Change server <ArrowUpRight size={11} /></button></footer></main>}
-      {!native && <Toolbox {...services} />}
-    </>}
+    {surface === 'canvas' ? frame ? <CanvasWindow frame={frame} services={services} /> : <div className="ds-empty">This canvas has been closed.</div> : surface === 'toolbox' ? <Toolbox {...services} /> : stage ? <Stage {...services}/> : <MainMenu {...services}/>}
     {error && <div className="ds-toast" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError('')}><X size={15} /></button></div>}
     {settings && <Settings services={services} close={() => setSettings(false)} />}
     {mounts && <div className="ds-dialog-backdrop"><section className="ds-mounts" role="dialog" aria-modal="true" aria-label="Mounts and connections"><button className="ds-icon-button ds-mounts-close" autoFocus aria-label="Close mounts" onClick={() => setMounts(false)}><X size={18} /></button>{native ? <Suspense fallback={<p>Opening mounts…</p>}><MountSetup /></Suspense> : <p>Mount management is available in the native desktop app.</p>}</section></div>}

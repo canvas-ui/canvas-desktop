@@ -13,6 +13,7 @@ export type DesktopServices = {
   layout?: Layout;
   account: string;
   native: boolean;
+  covered: boolean;
   report: (error: unknown) => void;
   settings: () => void;
   mounts: () => void;
