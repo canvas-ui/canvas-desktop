@@ -54,3 +54,8 @@ pub(super) fn install_shortcuts(_app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 pub(super) fn remove_shortcuts() {}
+
+pub(super) fn session(_command: serde_json::Value) -> Result<serde_json::Value, String> {
+    Ok(serde_json::Value::Null)
+}
+pub(super) fn reset() {}

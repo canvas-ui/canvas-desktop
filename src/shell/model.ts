@@ -1,7 +1,7 @@
-import { kinds, newCanvas, type Canvas, type CanvasKind, pathRoute } from '../desktop-state.ts';
+import { kinds, newCanvas, type Canvas, type CanvasKind } from '../desktop-state.ts';
 
 export type Scope = { mode: 'explorer'; workspace: string; tree: string; treeType: string; path: string };
-export type Frame = { id: string; tabs: Canvas[]; active: string; pinned?: boolean };
+export type Frame = { id: string; tabs: Canvas[]; active: string; pinned?: boolean; source?: Scope };
 export type Layout = { split?: number; frames: Frame[]; focused: string; arrangement: 'columns' | 'grid' | 'focus' };
 export type DesktopState = {
   version: 2;
@@ -23,33 +23,66 @@ function createFrame(kind: CanvasKind = 'content'): Frame {
   const canvas = newCanvas(kind);
   return { id: crypto.randomUUID(), tabs: [canvas], active: canvas.id };
 }
-export function navigate(state: DesktopState, scope: Scope, initialFrame?: Frame): DesktopState {
+// A standalone document list can follow navigation. Other tabs and pins belong
+// to their saved context, including native webviews and running terminals.
+export function documentFrame(layout?: Layout) {
+  const frame = layout?.frames.find(f => !f.pinned && f.tabs.some(t => t.kind === 'content'));
+  return frame?.tabs.length === 1 ? frame : undefined;
+}
+
+function withIdentity(frame: Frame, identity: Frame): Frame {
+  return { ...frame, id: identity.id, active: identity.active, tabs: [{ ...frame.tabs[0], id: identity.active }] };
+}
+
+export function navigate(state: DesktopState, scope: Scope, initialFrame?: Frame, selectOnly = false): DesktopState {
   scope = { ...scope, path: normalizePath(scope.path) };
   const key = scopeKey(scope);
   const previousKey = state.scope ? scopeKey(state.scope) : '';
   if (key === previousKey) return { ...state, scope, menu: 'm2' };
   const previous = state.layouts[previousKey];
-  const pinned = previous?.frames.filter(frame => frame.pinned).map(frame => ({ ...frame, tabs: frame.tabs.map(tab => {
-    if (tab.kind !== 'web' || !tab.location || !routeScope(tab.location, () => scope.treeType)) return tab;
-    const suffix = tab.location.match(/[?#].*$/)?.[0] || '';
-    return { ...tab, location: pathRoute(scope.workspace, scope.tree, scope.path) + suffix };
-  }) })) || [];
+  const pinned = previous?.frames.filter(frame => frame.pinned) || [];
+  const target = state.layouts[key];
+  const incoming = documentFrame(target);
+  const existing = target?.frames.some(f => f.tabs.some(t => t.kind === 'content'));
+  const live = existing && !incoming ? undefined : documentFrame(previous);
+  if (!live && !pinned.length && target) return { ...state, previous: state.scope, scope, menu: 'm2' };
   const layouts = { ...state.layouts };
-  if (pinned.length && previous) {
-    const frames = previous.frames.filter(frame => !frame.pinned);
-    layouts[previousKey] = { ...previous, frames, focused: frames.some(frame => frame.id === previous.focused) ? previous.focused : frames[0]?.id || '' };
-  }
-  const target = layouts[key];
   const frames = [...pinned, ...(target?.frames || [])];
-  if (!target && !frames.length) frames.push(initialFrame || createFrame());
-  layouts[key] = { ...target, frames, focused: pinned.find(frame => frame.id === previous?.focused)?.id || target?.focused || frames[0]?.id || '', arrangement: target?.arrangement || previous?.arrangement || 'columns' };
-  return { ...state, scope, ...(state.scope && { previous: state.scope }), menu: 'm2', layouts };
+  let focused = target?.focused;
+  let closedTabs = state.closedTabs;
+  if (previous && live) {
+    // Exchange only the window and tab identities. Each path keeps its own
+    // location, view, ordering and focus. The visible WebKit surface stays put.
+    const destination = incoming || initialFrame || createFrame();
+    const saved = previous.frames.filter(f => !f.pinned).map(f => f === live ? withIdentity(live, destination) : f);
+    const oldFocus = previous.focused === live.id ? destination.id : previous.focused;
+    layouts[previousKey] = { ...previous, frames: saved, focused: saved.some(f => f.id === oldFocus) ? oldFocus : saved[0].id };
+    const current = withIdentity(destination, live);
+    if (incoming) frames[frames.indexOf(incoming)] = current;
+    else frames.push(current);
+    if (!focused || focused === incoming?.id) focused = live.id;
+    closedTabs = closedTabs?.map(row => {
+      if (row.key === previousKey && row.frame === live.id) return { ...row, frame: destination.id };
+      if (row.key === key && row.frame === incoming?.id) return { ...row, frame: live.id };
+      return row;
+    });
+  } else {
+    if (pinned.length && previous) {
+      const remaining = previous.frames.filter(frame => !frame.pinned);
+      layouts[previousKey] = { ...previous, frames: remaining, focused: remaining.some(f => f.id === previous.focused) ? previous.focused : remaining[0]?.id || '' };
+    }
+    if (!target && !selectOnly) frames.push(initialFrame || createFrame());
+  }
+  layouts[key] = { ...target, frames, focused: focused || frames[pinned.length]?.id || frames[0]?.id || '', arrangement: target?.arrangement || previous?.arrangement || 'columns' };
+  return { ...state, scope, ...(state.scope && { previous: state.scope }), ...(closedTabs && { closedTabs }), menu: 'm2', layouts };
 }
 /** Navigate the tree while preserving page query/hash state in the destination tab. */
 export function navigateLocation(state: DesktopState, scope: Scope, location: string, frameId?: string, tabId?: string, initialFrame?: Frame): DesktopState {
   const next = navigate(state, scope, initialFrame);
   return updateLayout(next, scopeKey(scope), layout => {
-    const frame = layout.frames.find(frame => frame.id === frameId) || layout.frames.find(frame => frame.id === layout.focused);
+    const frame = layout.frames.find(frame => frame.id === frameId && (!frame.source || scopeKey(frame.source) === scopeKey(scope)))
+      || layout.frames.find(frame => !frame.pinned && frame.id === layout.focused)
+      || layout.frames.find(frame => !frame.pinned);
     if (!frame) return layout;
     const tab = frame.tabs.find(tab => tab.id === tabId) || frame.tabs.find(tab => tab.id === frame.active)!;
     return patchTab(layout, frame.id, tab.id, { location });
@@ -158,13 +191,17 @@ export function validateState(value: DesktopState): DesktopState {
   if (!['hidden', 'm2', 'm1', 'm0'].includes(value.menu) || !['left', 'top'].includes(value.placement) || ![8, 16, 24].includes(value.gap)
     || typeof value.autoTile !== 'boolean'
     || !value.toolbox || typeof value.toolbox.open !== 'boolean' || !['context', 'global'].includes(value.toolbox.mode) || !['tools', 'agents'].includes(value.toolbox.page)) throw new Error('Invalid desktop preferences. Your saved layout has been left untouched.');
-  for (const scope of [value.scope, value.previous]) if (scope && (scope.mode !== 'explorer' || !['workspace', 'tree', 'treeType', 'path'].every(key => typeof scope[key as keyof Scope] === 'string'))) throw new Error('Invalid saved location.');
+  const checkScope = (scope?: Scope) => {
+    if (scope && (scope.mode !== 'explorer' || !['workspace', 'tree', 'treeType', 'path'].every(key => typeof scope[key as keyof Scope] === 'string'))) throw new Error('Invalid saved location.');
+  };
+  checkScope(value.scope); checkScope(value.previous);
   if (value.closedTabs !== undefined && (!Array.isArray(value.closedTabs) || value.closedTabs.some(row => !row || typeof row.key !== 'string' || typeof row.frame !== 'string' || !row.tab || typeof row.tab.id !== 'string' || !Number.isInteger(row.index)))) throw new Error('Invalid recently closed tabs.');
   const ids = new Set<string>();
   for (const [key, layout] of Object.entries(value.layouts)) {
     if (!layout || !Array.isArray(layout.frames) || !['columns', 'grid', 'focus'].includes(layout.arrangement)) throw new Error('Invalid saved canvas layout.');
     if (layout.split !== undefined && (!Number.isFinite(layout.split) || layout.split < 20 || layout.split > 80)) throw new Error('Invalid canvas split.');
     for (const frame of layout.frames) {
+      checkScope(frame?.source);
       if (frame?.pinned !== undefined && typeof frame.pinned !== 'boolean') throw new Error('Invalid canvas pin.');
       if (!frame || typeof frame.id !== 'string' || ids.has(frame.id) || !Array.isArray(frame.tabs) || !frame.tabs.length) throw new Error('Invalid saved canvas window.');
       ids.add(frame.id);
@@ -191,10 +228,12 @@ export function tabAction(state: DesktopState, action: TabAction, frameId?: stri
     const closed = ready.closedTabs?.[ready.closedTabs.length - 1];
     if (!closed) return ready;
     const [workspace, tree, treeType, path] = JSON.parse(closed.key);
-    const restored = navigate({ ...ready, closedTabs: ready.closedTabs!.slice(0, -1) }, { mode: 'explorer', workspace, tree, treeType, path }, initialFrame);
-    return updateLayout(restored, closed.key, layout => {
-      const frame = layout.frames.find(frame => frame.id === closed.frame);
-      if (!frame) return { ...layout, frames: [...layout.frames, { id: closed.frame, tabs: [closed.tab], active: closed.tab.id }], focused: closed.frame };
+    const next = navigate(ready, { mode: 'explorer', workspace, tree, treeType, path }, initialFrame);
+    const closedTabs = next.closedTabs!.slice();
+    const { frame: destination } = closedTabs.pop()!;
+    return updateLayout({ ...next, closedTabs }, closed.key, layout => {
+      const frame = layout.frames.find(frame => frame.id === destination);
+      if (!frame) return { ...layout, frames: [...layout.frames, { id: destination, tabs: [closed.tab], active: closed.tab.id }], focused: destination };
       const tabs = [...frame.tabs]; tabs.splice(closed.index, 0, closed.tab);
       return { ...layout, focused: frame.id, frames: layout.frames.map(row => row.id === frame.id ? { ...row, tabs, active: closed.tab.id } : row) };
     });

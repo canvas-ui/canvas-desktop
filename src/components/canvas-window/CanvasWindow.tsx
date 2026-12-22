@@ -26,7 +26,8 @@ function normalizeAddress(input: string): string {
 }
 
 export const CanvasWindow = memo(function CanvasWindow({ frame, services }: { frame: Frame; services: DesktopServices }) {
-  const { store, scope, layout, report } = services;
+  const { store, layout, report } = services;
+  const scope = frame.source || services.scope;
   const canvas = frame.tabs.find(tab => tab.id === frame.active)!;
   const [error, setError] = useState('');
   const [pageLoading, setPageLoading] = useState<Record<string, boolean>>({});
@@ -37,7 +38,7 @@ export const CanvasWindow = memo(function CanvasWindow({ frame, services }: { fr
   useEffect(() => {
     chromeRef.current?.querySelector('.cw-tab.is-active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [canvas.id]);
-  const key = scope ? scopeKey(scope) : '';
+  const key = services.scope ? scopeKey(services.scope) : '';
   const change = useCallback((action: DesktopAction) => {
     try { store.dispatch(action); } catch (e) { report(e); }
   }, [store, report]);
@@ -49,9 +50,9 @@ export const CanvasWindow = memo(function CanvasWindow({ frame, services }: { fr
     if (next === webLocation) return;
     if (record) history.current.set(canvas.id, [...(history.current.get(canvas.id) || []), webLocation].slice(-50));
     const target = scope && routeScope(next, tree => tree === scope.tree ? scope.treeType : tree === 'context' ? 'context' : 'directory');
-    if (target && canvas.kind !== 'web') { try { store.dispatch({ type: 'navigate', scope: target, location: next, frame: frame.id, tab: canvas.id }); } catch (e) { report(e); } return; }
+    if (target && !frame.pinned && canvas.kind !== 'web') { try { store.dispatch({ type: 'navigate', scope: target, location: next, frame: frame.id, tab: canvas.id }); } catch (e) { report(e); } return; }
     change({ type: 'patch-tab', key, frame: frame.id, tab: canvas.id, patch: { kind: 'web', location: next, title: webTitle(next) } });
-  }, [webLocation, scope, canvas.kind, canvas.id, frame.id, store, change, report]);
+  }, [webLocation, scope, canvas.kind, canvas.id, frame.id, frame.pinned, key, store, change, report]);
   const webBack = useCallback((delta: number) => {
     const stack = history.current.get(canvas.id) || [];
     const previous = stack[stack.length + Math.min(-1, delta)];

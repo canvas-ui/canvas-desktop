@@ -69,12 +69,14 @@ async fn desktop_test_widget(
         let (sender, mut receiver) = tauri::async_runtime::channel(1);
         view.with_webview(move |platform| {
         use gtk::prelude::*;
+        let acceleration = webkit2gtk::WebViewExt::settings(&platform.inner())
+            .map(|s| format!("{:?}", webkit2gtk::SettingsExt::hardware_acceleration_policy(&s)));
         let mut widget = Some(platform.inner().upcast::<gtk::Widget>());
         let mut nodes = Vec::new();
         while let Some(view) = widget {
             let allocation = view.allocation();
             let (x,y) = view.toplevel().and_then(|root| view.translate_coordinates(&root,0,0)).unwrap_or_default();
-            nodes.push(serde_json::json!({"type":view.type_().name(),"width":allocation.width(),"x":x,"height":allocation.height(),"y":y,"request":view.height_request(),"expand":view.property::<bool>("vexpand"),"visible":view.is_visible()}));
+            nodes.push(serde_json::json!({"acceleration":acceleration,"type":view.type_().name(),"width":allocation.width(),"x":x,"height":allocation.height(),"y":y,"request":view.height_request(),"expand":view.property::<bool>("vexpand"),"visible":view.is_visible()}));
             widget = view.parent();
         }
         let _ = sender.try_send(serde_json::json!(nodes));
@@ -118,7 +120,7 @@ pub fn run() {
         .manage(crate::terminal::TerminalState::default())
         .invoke_handler(tauri::generate_handler![
             crate::config::load_remotes, crate::tls::activate_tls,
-            crate::desktop::desktop_sync, crate::desktop::desktop_prepare, crate::desktop::desktop_frame, crate::desktop::desktop_tile,
+            crate::desktop::desktop_windows, crate::desktop::desktop_sync, crate::desktop::desktop_prepare, crate::desktop::desktop_frame, crate::desktop::desktop_tile,
             crate::desktop::desktop_hide_surfaces,
             crate::desktop::desktop_reveal_menu,
             crate::desktop::urls::desktop_url_open, crate::desktop::urls::desktop_url_show, crate::desktop::urls::desktop_url_hide,
@@ -129,8 +131,13 @@ pub fn run() {
         .on_window_event(crate::desktop::window_event)
         .setup(move |app| {
             let stage = std::env::var("CANVAS_DESKTOP_SMOKE_STAGE").is_ok();
-            let presentation = if stage { "stage" } else { "windows" };
-            let seed = format!("localStorage.setItem('canvas.desktop.connection',JSON.stringify({{url:{url:?}}}));localStorage.setItem('canvas.desktop.session:'+encodeURIComponent({url:?})+':authToken','canvas-test-token');localStorage.setItem('canvas.desktop.session:'+encodeURIComponent({url:?})+':desktop.presentation','{presentation}');");
+            let mut seed = format!("localStorage.setItem('canvas.desktop.connection',JSON.stringify({{url:{url:?}}}));localStorage.setItem('canvas.desktop.session:'+encodeURIComponent({url:?})+':authToken','canvas-test-token');");
+            if std::env::var("CANVAS_DESKTOP_SMOKE_SCROLL").is_ok() {
+                seed.push_str("window.__MEASURE_SCROLL__=true;");
+            }
+            if stage {
+                seed.push_str(&format!("localStorage.setItem('canvas.desktop.session:'+encodeURIComponent({url:?})+':desktop.presentation','stage');"));
+            }
             let expected: serde_json::Value = serde_json::from_str(&std::env::var("CANVAS_DESKTOP_SMOKE_EXPECTED").unwrap_or("null".into()))?;
             let window_manager = std::env::var("CANVAS_DESKTOP_SMOKE_WM").as_deref() == Ok("1");
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
@@ -139,8 +146,9 @@ pub fn run() {
                 .initialization_script(seed)
                 .initialization_script(format!("window.__NATIVE_GEOMETRY_EXPECTED__ = {expected};"))
                 .initialization_script(format!("window.__NATIVE_SMOKE_WM__ = {window_manager};"))
-                .initialization_script(if stage { include_str!("../../tests/native-stage.js") } else { include_str!("../../tests/native-shell.js") })
+                .initialization_script(if std::env::var("CANVAS_DESKTOP_SMOKE_KWIN").is_ok() { include_str!("../../tests/native-kwin.js") } else if stage { include_str!("../../tests/native-stage.js") } else { include_str!("../../tests/native-shell.js") })
                 .build()?;
+            crate::desktop::init(app.handle());
             Ok(())
         })
         .build(context).expect("native desktop smoke app")

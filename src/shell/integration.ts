@@ -1,5 +1,4 @@
 import type { CanvasApiClient } from '@augmentd-labs/canvas-api-client';
-import type { ComponentType } from 'react';
 import type { DesktopStore } from './store';
 import type { DesktopState, Layout, Scope } from './model';
 
@@ -21,4 +20,3 @@ export type DesktopServices = {
   changeServer: () => void;
   tile: () => void;
 };
-export type DesktopWidget = { id: string; title: string; component: ComponentType<DesktopServices> };

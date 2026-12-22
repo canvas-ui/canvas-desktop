@@ -388,8 +388,11 @@ name = "canvas-desktop"
 version = "0.4.139"
 dependencies = [
  "anyhow",
+ "async-channel",
+ "async-io",
  "cc",
  "dirs 5.0.1",
+ "futures-lite",
  "gdk",
  "gio",
  "glib",

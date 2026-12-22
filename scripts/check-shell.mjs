@@ -15,6 +15,7 @@ const server=http.createServer(async(req,res)=>{
  try {
  const url=new URL(req.url,'http://localhost');const p=url.pathname;
  res.setHeader('Access-Control-Allow-Origin',req.headers.origin || 'http://127.0.0.1:1430');res.setHeader('Access-Control-Allow-Credentials','true');res.setHeader('Access-Control-Allow-Headers',req.headers['access-control-request-headers'] || '*');res.setHeader('Access-Control-Allow-Methods','GET,POST,PUT,PATCH,DELETE,OPTIONS');if(req.method==='OPTIONS'){res.writeHead(204);res.end();return;}
+ if(p==='/__open-window' && process.argv.includes('--working-sets')){await fs.writeFile(path.join(profile,'open-window'),'');res.end('ok');return;}
  if(p==='/__page'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><title>Website fixture</title><input id=state placeholder="Page state">');return;}
  if(p==='/__fixture'){let body='';for await(const chunk of req)body+=chunk;console.error('FIXTURE REPORT',body);res.end('ok');return;}
  if(p.startsWith('/rest/v2')){apiPorts.push(req.socket.localPort);
@@ -25,9 +26,11 @@ const server=http.createServer(async(req,res)=>{
  else if(p.endsWith('/auth/me'))value={id:'test',email:'admin@canvas.local',userType:'admin',status:'active'};
  else if(p==='/rest/v2/workspaces')value=[{id:'ws-id',name:'universe',label:'Universe',status:'available',owner:'test',type:'workspace'},{id:'personal',name:'personal',label:'Personal',status:'available'}];
  else if(/^\/rest\/v2\/workspaces\/[^/]+$/.test(p))value={id:'ws-id',name:'universe',label:'Universe',status:'active',owner:'test',type:'workspace',metadata:{}};
+ else if(p.endsWith('/manifest'))value={jobs:[]};
  else if(p.endsWith('/status'))value={status:'active'};
  else if(/\/tree$/.test(p))value={id:'/',name:'/',label:'/',type:'universe',children:[]};
- else if(p.endsWith('/trees/context') || p.endsWith('/trees/projects'))value={name:'/',children:[{name:'work',children:[{name:'customer-foo',children:[{name:'ops',children:[{name:'snow-12345'},{name:'snow-12346'}]}]}]},{name:'personal'}]};
+ else if(p.endsWith('/trees/projects'))value={name:'/',children:Array.from({length:100000},(_,i)=>({name:'project-'+i}))};
+ else if(p.endsWith('/trees/context'))value={name:'/',children:[{name:'work',children:[{name:'customer-foo',children:[{name:'ops',children:[{name:'snow-12345'},{name:'snow-12346'}]}]}]},{name:'personal'}]};
  else if(p.endsWith('/trees'))value=[{name:'context',type:'context',label:'Contexts'},{name:'projects',type:'directory',label:'Projects'}];
  else if(p.endsWith('/paths'))value=['/work','/work/customer-foo','/work/customer-foo/ops','/work/customer-foo/ops/snow-12345','/work/customer-foo/ops/snow-12346','/work/customer-bar','/personal','/research'];
  else if(p.endsWith('/documents')){documentQueries.push(Object.fromEntries(url.searchParams));value=[
@@ -37,7 +40,9 @@ const server=http.createServer(async(req,res)=>{
  {id:4,schema:'data/schema/message',data:{title:'#ops · Incident coordination',text:'Marek: The rollback is complete. Error rates are back to normal; watching the tail latency now.'}},
  {id:5,schema:'data/schema/note',data:{title:'A working theory',text:'Connection pooling looks like the likely culprit. Compare the deployment diff against the last healthy release.'}},
  {id:6,schema:'data/schema/tab',data:{title:'Production observability',description:'The live dashboard, logs, and traces for this incident.',url:'https://example.com/observability'}}
- ];const schema=url.searchParams.get('allOf');if(schema)value=value.filter(doc=>doc.schema.startsWith(schema));if(url.searchParams.get('q'))value=value.filter(doc=>JSON.stringify(doc).toLowerCase().includes(url.searchParams.get('q').toLowerCase()));}
+ ];
+ if(process.argv.includes('--scroll')) value=Array.from({length:200},(_,i)=>({...value[i%value.length],id:i+1}));
+ const schema=url.searchParams.get('allOf');if(schema)value=value.filter(doc=>doc.schema.startsWith(schema));if(url.searchParams.get('q'))value=value.filter(doc=>JSON.stringify(doc).toLowerCase().includes(url.searchParams.get('q').toLowerCase()));}
  else if(p==='/rest/v2/agents')value=[{id:'research',name:'Research assistant'}];
  else if(p==='/rest/v2/contexts')value=[];
  else if(p.endsWith('/config'))value={};
@@ -53,17 +58,31 @@ const apiServer=http.createServer((req,res)=>server.emit('request',req,res));awa
 if(process.argv.includes('--native')) {
  // Never inherit the host's Wayland display or HiDPI overrides into Xvfb.
  const env={...process.env,GDK_BACKEND:'x11',GDK_SCALE:'1',GDK_DPI_SCALE:'1',CANVAS_USER_HOME:path.join(profile,'native-home'),CANVAS_DESKTOP_SMOKE_PROFILE:path.join(profile,'webview'),CANVAS_DESKTOP_SMOKE_URL:'http://127.0.0.1:1430',CANVAS_DESKTOP_SMOKE_WM:process.argv.includes('--window-manager')?'1':'0'};
- if(process.argv.includes('--composited')){env.WEBKIT_DISABLE_COMPOSITING_MODE='0';env.WEBKIT_DISABLE_DMABUF_RENDERER='1';}
- const stage=process.argv.includes('--stage');
- const wayland=process.argv.includes('--wayland');
+ if(process.argv.includes('--composited')){env.WEBKIT_DISABLE_COMPOSITING_MODE='0';env.WEBKIT_DISABLE_DMABUF_RENDERER='0';}
+ const groups=process.argv.includes('--working-sets');
+ const scroll=process.argv.includes('--scroll');
+ const stage=scroll || process.argv.includes('--stage');
+ const wayland=groups ? !process.argv.includes('--x11') : process.argv.includes('--wayland');
+ if(scroll) env.CANVAS_DESKTOP_SMOKE_SCROLL='1';
  if(stage) env.CANVAS_DESKTOP_SMOKE_STAGE='1';
- if(wayland) Object.assign(env,{GDK_BACKEND:'wayland',XDG_RUNTIME_DIR:profile,XDG_CONFIG_HOME:profile,LIBGL_ALWAYS_SOFTWARE:'1'});
+ if(wayland || groups) Object.assign(env,{GDK_BACKEND:wayland?'wayland':'x11',XDG_RUNTIME_DIR:profile,XDG_CONFIG_HOME:profile,LIBGL_ALWAYS_SOFTWARE:'1'});
+ if(scroll && wayland) delete env.LIBGL_ALWAYS_SOFTWARE;
  const binary=fileURLToPath(new URL('../src-tauri/target/debug/examples/desktop-smoke',import.meta.url));
+ let executable=binary;
+ if(groups){
+  env.CANVAS_DESKTOP_SMOKE_KWIN='1';
+  env.CANVAS_TEST_BINARY=binary;
+  env.CANVAS_TEST_WINDOWS=fileURLToPath(new URL('../tests/kwin-windows.py',import.meta.url));
+  executable=path.join(profile,'launch');
+  await fs.writeFile(executable,'#!/bin/sh\npython3 "$CANVAS_TEST_WINDOWS" &\nexec "$CANVAS_TEST_BINARY"\n',{mode:0o700});
+ }
  const launch = async (phase, expected) => {
   const phaseResult = path.join(profile, `native-${phase}.json`);
-  const command = env.CANVAS_DESKTOP_SMOKE_WM === '1' ? ['sh','-c','xfwm4 --compositor=off >/dev/null 2>&1 & wm=$!; "$1"; result=$?; kill "$wm" 2>/dev/null; exit "$result"','native-fixture',binary] : [binary];
-  const session=wayland ? ['kwin_wayland','--virtual','--no-lockscreen','--width','1600','--height','900','--exit-with-session',binary] : ['xvfb-run','-a','-s','-screen 0 1920x1080x24',...command];
-  const native=spawn('dbus-run-session',['--',...session],{env:{...env,CANVAS_DESKTOP_SMOKE_RESULT:phaseResult,CANVAS_DESKTOP_SMOKE_EXPECTED:JSON.stringify(expected || null)},detached:true,stdio:['ignore','pipe','pipe']});
+  const wm = groups ? 'kwin_x11 --replace & wm=$!; timeout 10 gdbus wait --session org.kde.KWin || exit 1' : 'xfwm4 --compositor=off & wm=$!';
+  const command = groups || env.CANVAS_DESKTOP_SMOKE_WM === '1'
+   ? ['sh','-c',wm+'; "$1"; result=$?; kill "$wm" 2>/dev/null; exit "$result"','native-fixture',executable] : [binary];
+  const session=wayland ? ['dbus-run-session','--','kwin_wayland','--virtual','--no-lockscreen','--width','1600','--height','900','--exit-with-session',executable] : ['xvfb-run','-a','-s','-screen 0 1920x1080x24','dbus-run-session','--',...command];
+  const native=spawn(session[0],session.slice(1),{env:{...env,CANVAS_DESKTOP_SMOKE_RESULT:phaseResult,CANVAS_DESKTOP_SMOKE_EXPECTED:JSON.stringify(expected || null)},detached:true,stdio:['ignore','pipe','pipe']});
   let logs='';native.stdout.on('data',data=>logs+=data);native.stderr.on('data',data=>logs+=data);
   // Portal services can inherit stdout and keep pipes open after the app exits.
   // Process exit, rather than stream closure, is the lifecycle assertion.
@@ -71,6 +90,7 @@ if(process.argv.includes('--native')) {
   try {
    let report;
    for(let i=0;i<600;i++){try{report=JSON.parse(await fs.readFile(phaseResult,'utf8'));break;}catch{}if(native.exitCode!==null)throw new Error(`Native process exited ${native.exitCode}: ${logs}`);await new Promise(r=>setTimeout(r,100));}
+   if(!report?.ok) console.error(logs.slice(-3000));
    assert.ok(report,`Native result timed out: ${logs}`);assert.equal(report.ok,true,JSON.stringify(report));
    let timeout;
    try { assert.equal(await Promise.race([exited,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Native exit timed out: '+logs)),10000);})]),0,logs); }
@@ -80,12 +100,18 @@ if(process.argv.includes('--native')) {
  };
  try {
   const first = await launch('save');
+  if(groups){console.log('PASS: KWin external window groups, focus, pin, move and release.', first);process.exit(0);}
+  if(scroll){console.log('PASS: document scrolling',JSON.stringify(first));process.exit(0);}
   if(stage){console.log('PASS: single desktop, lazy browser tabs, split boundaries, navigation and restore.',JSON.stringify(first));process.exit(0);}
   const geometry=JSON.parse(await fs.readFile(path.join(env.CANVAS_USER_HOME,'config/desktop-windows.json'),'utf8'));
   assert.equal(geometry.version,1);assert.ok(Object.keys(geometry.windows).length>=2);
   const {key,...rectWithId}=first.expected[0];
   const {id,...rect}=rectWithId;
   assert.deepEqual(geometry.windows[key].rect,rect,'The final move must be flushed on exit');
+  if(first.maximized) {
+   const {key, id, ...normal}=first.expected.find(w=>w.id===first.maximized);
+   assert.deepEqual(geometry.windows[key].rect,normal,'Maximized window must retain its normal bounds');
+  }
   const restored = await launch('restore',{windows:first.expected,maximized:first.maximized});
   assert.equal(restored.restarted,true);
   console.log('PASS: native windows, tabs, exact canvas/menu/toolbox bounds, context and panel restoration, quit flush and process restart.');
@@ -130,16 +156,73 @@ for (const digit of [0, 1]) {
 const press = async (code, altKey=false) => evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{code:'${code}',key:'${code}',altKey:${altKey},bubbles:true,cancelable:true}))`);
 await waitFor(`document.querySelector('.ds-switch [role=option]')`);
 await press('Enter');
-await waitFor(`document.querySelector('.ds-switch nav button') && document.body.innerText.includes('snow-12345')`);
+await waitFor(`document.querySelector('[role=treeitem][title="/work"]')`);
+await press('ArrowDown');
+await press('ArrowRight');
+await waitFor(`document.querySelector('[role=treeitem][title="/work/customer-foo"]')`);
+await press('ArrowRight');
+await press('ArrowRight');
+await press('ArrowRight');
+await press('ArrowRight');
+await waitFor(`document.body.innerText.includes('snow-12345')`);
+await press('ArrowLeft');
+await waitFor(`!document.body.innerText.includes('snow-12345')`);
+await click('[title="/work/customer-foo/ops"] [data-toggle]');
+await waitFor(`document.body.innerText.includes('snow-12345')`);
+assert.equal(documentQueries.length,0);
+assert.equal(await evaluate(`document.querySelectorAll('.cw-web,.cw-window,.tb-container').length`),0);
+assert.equal(await evaluate(`performance.getEntriesByType('resource').some(r=>r.name.includes('WebCanvas-'))`),false);
+const treeShot=await cmd('Page.captureScreenshot',{format:'png'});
+await fs.writeFile(path.join(output,'canvas-tree.png'),Buffer.from(treeShot.data,'base64'));
+
 await press('KeyE',true);
 await waitFor(`document.querySelector('.ds-switch [aria-pressed=true]')?.textContent==='Projects'`);
+await waitFor(`document.querySelector('[aria-setsize="100000"]')`);
+const portsBeforeKeys=apiPorts.length;
+const navigation=await evaluate(`(async () => {
+ const input=document.activeElement, times=[];
+ for(let i=0;i<80;i++){
+   const event=new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true});
+   const before=performance.now();
+   input.dispatchEvent(event);
+   await Promise.resolve();
+   times.push(performance.now()-before);
+ }
+ times.sort((a,b)=>a-b);
+ return {p50:times[40],p95:times[76],rendered:document.querySelectorAll('#ds-options [role=treeitem]').length,selected:input.getAttribute('aria-activedescendant')};
+})()`);
+console.log('100k tree, synthetic key through JS microtask (ms)',navigation);
+assert.ok(navigation.rendered<65);
+assert.ok(navigation.rendered > 0);
+assert.equal(navigation.selected,'ds-opt-80');
+assert.equal(apiPorts.length,portsBeforeKeys);
+await press('PageDown');
+await waitFor(`document.querySelector('#ds-options [aria-selected=true]')?.getAttribute('aria-posinset') > 81`);
+await press('End');
+await waitFor(`document.querySelector('[role=treeitem][aria-selected=true]')?.title==='/project-99999'`);
+await press('Home');
+await waitFor(`document.querySelector('[role=treeitem][aria-selected=true]')?.title==='/'`);
+await evaluate(`document.querySelector('#ds-options').scrollTop=1700000`);
+await waitFor(`document.querySelector('[role=treeitem][title="/project-49999"]')`);
+await fill('[aria-label="Filter navigation"]','project-99999');
+await waitFor(`document.querySelector('#ds-options [aria-selected=true]')?.title==='/project-99999'`);
 await press('KeyW',true);
 await waitFor(`document.querySelector('.ds-switch [aria-pressed=true]')?.textContent==='Contexts' && document.body.innerText.includes('snow-12345')`);
 await fill('[aria-label="Filter navigation"]','12345');
-await press('Enter');
+const selectedPath = '[role=treeitem][title="/work/customer-foo/ops/snow-12345"]';
+await click(selectedPath);
+await waitFor(`document.querySelector('.mm-window-list')?.innerText.includes('No windows')`);
+assert.equal(documentQueries.length,0);
+assert.equal(await evaluate(`document.querySelectorAll('.cw-web,.cw-window').length`),0);
+await evaluate(`document.querySelector('${selectedPath}').dispatchEvent(new MouseEvent('click',{bubbles:true,detail:2}))`);
 await waitFor(`window.__CANVAS_DESKTOP_UI__.snapshot().menu==='hidden' && window.__CANVAS_DESKTOP_UI__.snapshot().scope.path.endsWith('12345')`);
 await press('ArrowLeft',true);
 await waitFor(`document.querySelector('.ds-switch [aria-selected=true]')?.textContent.includes('snow-12345')`);
+await waitFor(`document.querySelector('.mm-window-list')?.innerText.includes('Documents')`);
+await press('Enter');
+await waitFor(`window.__CANVAS_DESKTOP_UI__.snapshot().menu==='hidden'`);
+assert.equal(await evaluate('document.querySelectorAll(".cw-window").length'),1);
+await press('ArrowLeft',true);
 await press('ArrowLeft',true);
 await waitFor(`window.__CANVAS_DESKTOP_UI__.snapshot().menu==='m1'`);
 await press('Escape');
@@ -165,8 +248,8 @@ await waitFor(`document.querySelectorAll('.cw-tab').length===1`);
 await evaluate(`window.__CANVAS_DESKTOP_UI__.dispatch({type:'open-canvas',kind:'emails'})`);
 await waitFor(`document.querySelectorAll('.cw-window').length===2 && document.querySelector('[aria-label="Email canvas"] [aria-label="Document layout"]')`);
 await new Promise(resolve=>setTimeout(resolve,300));
-await evaluate(`document.querySelector('[role=separator]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))`);
-await waitFor(`document.querySelector('[role=separator]').getAttribute('aria-valuenow')==='55'`);
+await evaluate(`document.querySelector('.ds-canvas-stage > [role=separator]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))`);
+await waitFor(`document.querySelector('.ds-canvas-stage > [role=separator]').getAttribute('aria-valuenow')==='55'`);
 const queriesBeforeFocus = documentQueries.length;
 for (let i=0;i<8;i++) await evaluate(`(()=>{const frames=document.querySelectorAll('.cw-window');frames[${i%2}].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));})()`);
 await new Promise(resolve=>setTimeout(resolve,300));
@@ -174,14 +257,19 @@ assert.equal(documentQueries.length,queriesBeforeFocus,'Focusing existing window
 await click('[aria-label="Email canvas"] button[title="Table view"]');
 await click('[aria-label="Email canvas"] [aria-label="Reuse window across navigation"]');
 const pinned = await evaluate(`window.__CANVAS_DESKTOP_UI__.snapshot().layouts[JSON.stringify(['universe','context','context','/work/customer-foo/ops/snow-12345'])].frames.find(f=>f.pinned)`);
+await evaluate(`void (window.pinnedSurface = document.querySelector('[aria-label="Email canvas"] [aria-label="Canvas address"]'))`);
+await evaluate(`void (window.documentSurface = document.querySelector('.cw-web'))`);
 await navigateTo('/work/customer-foo/ops/snow-12346');
-await waitFor(`[...document.querySelectorAll('.cw-window')].filter(e=>e.offsetWidth).length===1 && document.querySelector('[aria-label="Email canvas"] [aria-label="Canvas address"]')?.textContent.includes('snow-12346')`);
+await waitFor(`window.documentSurface.isConnected && window.documentSurface.querySelector('[aria-label="Canvas address"]')?.textContent.includes('snow-12346')`);
+assert.equal(await evaluate(`document.querySelectorAll('.cw-web').length`),2);
+await waitFor(`[...document.querySelectorAll('.cw-window')].filter(e=>e.offsetWidth).length===2 && window.pinnedSurface.isConnected && window.pinnedSurface.textContent.includes('snow-12345')`);
 assert.equal(await evaluate(`window.__CANVAS_DESKTOP_UI__.snapshot().layouts[JSON.stringify(['universe','context','context','/work/customer-foo/ops/snow-12346'])].frames[0].id`),pinned.id);
 assert.equal(pinned.tabs[0].documentLayout,'table');
 await waitFor(`document.querySelector('[aria-label="Email canvas"] button[title="Table view"][aria-pressed="true"]')`);
 // A delayed native focus event can leave a selection pointing at a closed window.
 // Reopening must preserve every frame and keep the menu interactive.
 const savedLayouts = await evaluate(`window.__CANVAS_DESKTOP_UI__.snapshot().layouts`);
+await waitFor(`JSON.stringify(JSON.parse(localStorage.getItem('desktop.shell.v2:test'))?.layouts)===JSON.stringify(window.__CANVAS_DESKTOP_UI__.snapshot().layouts)`);
 await evaluate(`(()=>{const key='desktop.shell.v2:test';const saved=JSON.parse(localStorage.getItem(key));for(const layout of Object.values(saved.layouts))layout.focused='closed-window';localStorage.setItem(key,JSON.stringify(saved));})()`);
 await cmd('Page.reload');
 await waitFor(`document.querySelector('[aria-label="Reuse window across navigation"][aria-pressed="true"]')`);
@@ -197,8 +285,8 @@ assert.ok(!pageErrors.some(error=>error.includes('Invalid focused canvas window'
 
 await press('Escape');
 await press('ArrowRight',true);
-await waitFor(`document.querySelector('[role=separator]')?.getAttribute('aria-valuenow')==='55'`);
-await waitFor(`document.querySelectorAll('.cw-window').length===2`);
+await waitFor(`document.querySelector('.ds-canvas-stage > [role=separator]')?.getAttribute('aria-valuenow')==='55'`);
+await waitFor(`[...document.querySelectorAll('.cw-window')].filter(e=>e.offsetWidth).length===2`);
 assert.ok(documentQueries.some(q=>q.allOf==='data/schema/message/email'),JSON.stringify(documentQueries));
 await evaluate(`window.__CANVAS_DESKTOP_UI__.dispatch({type:'show-toolbox',mode:'context'})`);
 await waitFor(`document.querySelector('.tb-launcher')`);
@@ -227,7 +315,7 @@ await cmd('Emulation.clearDeviceMetricsOverride');
 await cmd('Page.navigate',{url:'http://127.0.0.1:1430/workspaces'});
 await waitFor(`document.body.innerText.includes('Universe') && document.querySelector('.desktop-return')`);
 assert.equal(await evaluate('localStorage.getItem("authToken")'),'canvas-test-token');
-console.log('PASS: shared menus and document views, schema filtering, pinned frame reuse, stale-focus repair on reload, keyboard navigation, split restoration, narrow toolbox and web handoff.');
+console.log('PASS: standalone navigator, folded branches, deep scrolling and document views, schema filtering, pinned frame reuse, stale-focus repair on reload, keyboard navigation, split restoration, narrow toolbox and web handoff.');
 console.log('Toolbox click → next animation frame (browser only), ms:', timings.map(t=>t.toFixed(1)).join(', '));
 console.log('Initial desktop JS:', jsResources.join(', '));
 ws.close();

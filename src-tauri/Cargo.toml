@@ -48,6 +48,9 @@ gdk = "0.18"
 gtk = "0.18"
 # KWin bridge (virtual desktops, Wayland placement); already in the tree via the dialog plugin.
 zbus = "5"
+async-io = "2"
+async-channel = "2"
+futures-lite = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.38"

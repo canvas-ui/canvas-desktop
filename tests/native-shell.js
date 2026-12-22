@@ -9,9 +9,20 @@ window.addEventListener('DOMContentLoaded', () => {
     const ui = window.__CANVAS_DESKTOP_UI__;
     const incident = { mode: 'explorer', workspace: 'universe', tree: 'context', treeType: 'context', path: '/work/customer-foo/ops/snow-12345' };
     ui.dispatch({ type: 'set-tiling', automatic: false });
-    if (!ui.snapshot().scope) ui.dispatch({ type: 'navigate', scope: { ...incident, path: '/' } });
     const windows = () => invoke('desktop_test_snapshot');
     const visibleCanvases = async () => (await windows()).filter(w => w.id.startsWith('canvas-') && w.visible);
+    if (!ui.snapshot().scope) {
+      await waitFor(() => document.querySelector('.mm-container [role=option]'));
+      document.querySelector('.mm-container [role=option]').click();
+      const root = '[role=treeitem][title="/"]';
+      await waitFor(() => document.querySelector(root));
+      check((await windows()).length === 1 && !document.querySelector('.cw-web'), 'Browsing created a content window');
+      document.querySelector(root).click();
+      await waitFor(() => ui.snapshot().scope?.path === '/' && document.querySelector('.mm-docs'));
+      check((await windows()).length === 1 && document.querySelector('.mm-window-list').innerText.includes('No windows'), 'Selection launched content');
+      document.querySelector('.mm-docs').click();
+      await waitFor(() => document.querySelector('.mm-window-list button'));
+    }
     const equalBounds = (a, b) => a && ['x', 'y', 'width', 'height'].every(key => a[key] === b[key]);
     const verify = async (expected, message) => {
       const actual = await windows();
@@ -44,15 +55,22 @@ window.addEventListener('DOMContentLoaded', () => {
       catch (error) { if (String(error) === 'Fixture page did not evaluate') return false; throw error; }
     });
     const preparedBefore = (await windows()).find(window => window.prepared);
-    const navigationMs = {};
-    const coldStart = performance.now();
-    ui.dispatch({ type: 'navigate', scope: incident });
-    await waitFor(async () => (await visibleCanvases()).length === 1 && (await windows()).filter(w => w.id.startsWith('canvas-') && !w.prepared).length === 2);
     const before = (await visibleCanvases())[0];
-    check(before.id === preparedBefore.id, 'A fresh context must reuse the prepared renderer');
+    const evaluate = script => invoke('desktop_test_page_eval', {id:before.id,script});
+    await waitFor(async () => Number(await evaluate(`Number(!!document.querySelector('.cw-web [aria-label="Canvas address"]'))`)) === 1);
+    await evaluate(`window.contentRoot = document.querySelector('.cw-web'); window.wasHidden = false;
+      document.addEventListener('visibilitychange', () => { if (document.hidden) window.wasHidden = true; }); true`);
+    const navigationMs = {};
+    const start = performance.now();
+    document.querySelector('[role=treeitem][title="/work"]').click();
+    await waitFor(async () => (await visibleCanvases()).some(w => w.id === before.id && w.title === 'universe:/work — canvas'));
+    ui.dispatch({ type: 'navigate', scope: incident });
+    await waitFor(async () => Number(await evaluate(`Number(document.querySelector('[aria-label="Canvas address"]')?.textContent.includes('snow-12345'))`)) === 1);
+    navigationMs.twoPathChanges = performance.now() - start;
+    check(await evaluate(`window.contentRoot === document.querySelector('.cw-web') && !window.wasHidden`) === 'true', 'Document view was hidden or remounted');
+    check((await windows()).filter(w => w.id.startsWith('canvas-') && !w.prepared).length === 1, 'Path changes created another native window');
+    check((await windows()).find(w => w.prepared)?.id === preparedBefore.id, 'Path change consumed the prepared renderer');
     const incidentFrameId = ui.snapshot().layouts[JSON.stringify([incident.workspace, incident.tree, incident.treeType, incident.path])].frames[0].id;
-    await waitFor(async () => Number(await invoke('desktop_test_page_eval', {id: before.id, script: `Number(!!document.querySelector('[aria-label="Canvas address"]'))`})) === 1);
-    navigationMs.coldContextReady = performance.now() - coldStart;
     check(before.width >= 320 && before.height >= 240, 'Canvas geometry is usable');
     const firstBounds = { id: before.id, x: 470, y: 110, width: 820, height: 560 };
     await move(firstBounds);
@@ -79,10 +97,10 @@ window.addEventListener('DOMContentLoaded', () => {
     const pinnedFrame = ui.snapshot().layouts[incidentKey].frames[1];
     ui.dispatch({ type: 'pin-frame', frame: pinnedFrame.id, pinned: true });
     ui.dispatch({ type: 'navigate', scope: { ...incident, path: '/work/pinned-target' } });
-    await waitFor(async () => (await visibleCanvases()).length === 1 && (await visibleCanvases())[0].id === second.id);
+    await waitFor(async () => (await visibleCanvases()).length === 2 && (await visibleCanvases()).some(w => w.id === second.id) && (await visibleCanvases()).some(w => w.id === before.id && w.title === 'universe:/work/pinned-target — canvas'));
     await verify([second], 'Pinned navigation must reuse the native window and preserve its bounds');
     ui.dispatch({ type: 'navigate', scope: incident });
-    await waitFor(async () => (await visibleCanvases()).length === 2);
+    await waitFor(async () => (await visibleCanvases()).length === 2 && (await visibleCanvases()).some(w => w.id === before.id && w.title.includes('snow-12345')));
     ui.dispatch({ type: 'pin-frame', frame: pinnedFrame.id, pinned: false });
     const expected = [firstBounds,
       { id: second.id, x: 1050, y: 220, width: 650, height: 590 },
@@ -122,9 +140,6 @@ window.addEventListener('DOMContentLoaded', () => {
       await invoke('desktop_test_window_state', { id: firstBounds.id, action: 'unminimize' });
       await waitFor(async () => (await windows()).some(w => w.id === firstBounds.id && !w.minimized));
       await verify(expected, 'Minimizing must not replace normal bounds');
-      maximized = second.id;
-      await invoke('desktop_test_window_state', { id: maximized, action: 'maximize' });
-      await waitFor(async () => (await windows()).some(w => w.id === maximized && w.maximized));
     }
     // A web page opens as a tab of the focused canvas: a page webview below the chrome of that window.
     const layoutKey = JSON.stringify([incident.workspace, incident.tree, incident.treeType, incident.path]);
@@ -226,6 +241,11 @@ window.addEventListener('DOMContentLoaded', () => {
     await invoke('terminal_resize', { id: shell.id, cols: 110, rows: 35 });
     await invoke('terminal_close', { id: shell.id });
     await invoke('terminal_close', { id: otherShell.id });
+    if (window.__NATIVE_SMOKE_WM__) {
+      maximized = second.id;
+      await invoke('desktop_test_window_state', { id: maximized, action: 'maximize' });
+      await waitFor(async () => (await windows()).some(w => w.id === maximized && w.maximized));
+    }
     // Move just before quitting: ExitRequested must flush without a JS debounce delay.
     expected[0] = { ...firstBounds, x: 495, y: 135, width: 790, height: 545 };
     await move(expected[0]);

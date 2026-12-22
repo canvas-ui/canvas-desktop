@@ -2,6 +2,7 @@ import { newCanvas, type Canvas, type CanvasKind } from '../desktop-state.ts';
 import { addCanvas, browserCanvas, closeSavedTab, cycleMenu, detachTab, focusFrame, moveTab, navigate, navigateLocation, openTab, patchTab, scopeKey, tabAction, updateLayout, type DesktopState, type Frame, type Layout, type Scope, type TabAction } from './model.ts';
 
 export type DesktopAction =
+  | { type: 'select-path' | 'open-path'; scope: Scope }
   | { type: 'navigate'; scope: Scope; location?: string; frame?: string; tab?: string }
   | { type: 'preferences'; patch: Partial<Pick<DesktopState, 'menu' | 'placement' | 'gap' | 'autoTile'>> }
   | { type: 'toolbox'; patch: Partial<DesktopState['toolbox']> }
@@ -27,6 +28,19 @@ export function desktopCommand(action: DesktopAction): DesktopCommand {
 export function desktopAction(state: DesktopState, { action, frame: initialFrame }: DesktopCommand): DesktopState {
   const scopeCanvas = { ...initialFrame.tabs[0], id: initialFrame.tabs[0].id + ':scope', kind: 'content' as const, title: 'Canvas', url: undefined };
   const scopeFrame = { id: initialFrame.id + ':scope', tabs: [scopeCanvas], active: scopeCanvas.id };
+  if (action.type === 'select-path') return navigate(state, action.scope, initialFrame, true);
+  if (action.type === 'open-path') {
+    const next = navigate(state, action.scope, initialFrame, true);
+    const key = scopeKey(action.scope);
+    return updateLayout(next, key, layout => {
+      for (const frame of layout.frames) {
+        if (frame.source && scopeKey(frame.source) !== key) continue;
+        const tab = frame.tabs.find(tab => tab.kind === 'content');
+        if (tab) return { ...layout, focused: frame.id, frames: layout.frames.map(f => f === frame ? { ...frame, active: tab.id } : f) };
+      }
+      return addCanvas(layout, 'content', false, initialFrame);
+    });
+  }
   if (action.type === 'navigate') return action.location ? navigateLocation(state, action.scope, action.location, action.frame, action.tab, initialFrame) : navigate(state, action.scope, initialFrame);
   if (action.type === 'preferences') return Object.entries(action.patch).every(([key, value]) => state[key as keyof DesktopState] === value) ? state : { ...state, ...action.patch };
   if (action.type === 'toolbox') return Object.entries(action.patch).every(([key, value]) => state.toolbox[key as keyof DesktopState['toolbox']] === value) ? state : { ...state, toolbox: { ...state.toolbox, ...action.patch } };
@@ -54,7 +68,12 @@ export function desktopAction(state: DesktopState, { action, frame: initialFrame
       if (!target || !target.tabs.some(tab => tab.id === action.tab) || target.active === action.tab) return layout;
       return { ...layout, focused: target.id, frames: layout.frames.map(frame => frame.id === target.id ? { ...frame, active: action.tab } : frame) };
     }
-    if (action.type === 'pin-frame') return { ...layout, frames: layout.frames.map(frame => frame.id === action.frame ? { ...frame, pinned: action.pinned ?? !frame.pinned } : frame) };
+    if (action.type === 'pin-frame') return { ...layout, frames: layout.frames.map(frame => {
+      if (frame.id !== action.frame) return frame;
+      const pinned = action.pinned ?? !frame.pinned;
+      if (pinned === !!frame.pinned) return frame;
+      return { ...frame, pinned, source: pinned ? state.scope : undefined };
+    }) };
     if (action.type === 'move-tab') return moveTab(layout, action.source, action.tab, action.target, action.before);
     throw new Error('Unsupported desktop action');
   });

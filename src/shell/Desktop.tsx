@@ -1,7 +1,7 @@
 import { tabShortcut } from './tab-shortcuts';
 import { TerminalTransportContext } from '@web/components/terminal/terminal-transport';
 import { createTerminalTransport } from './terminal';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { CanvasApiClient } from '@augmentd-labs/canvas-api-client';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -14,17 +14,13 @@ import { createStoreChannel } from './store-channel';
 import type { TabAction } from './model';
 import { createDesktopStore, useDesktopState } from './store';
 import { scopeKey, type Scope } from './model';
-import type { DesktopServices, DesktopWidget } from './integration';
+import type { DesktopServices } from './integration';
 import { Stage } from './Stage';
 import { stage, native, surface, windowLabel, syncWindows, tileWindows, stopWindows } from './native';
 import { installAutomation } from './automation';
 import './desktop.css';
 
 const MountSetup = lazy(() => import('./MountSetup'));
-export const desktopWidgets: DesktopWidget[] = [
-  { id: 'main-menu', title: 'Main menu', component: MainMenu },
-  { id: 'toolbox', title: 'Toolbox', component: Toolbox },
-];
 type Account = { id: string; email?: string };
 export default function Desktop({ url, changeServer }: { url: string; changeServer: () => void }) {
   const client = useMemo(() => new CanvasApiClient({ baseUrl: url, getToken: () => localStorage.getItem('authToken'), appName: 'canvas-desktop' }), [url]);
@@ -88,7 +84,8 @@ function Workspace({ client, account, logout, changeServer }: { client: CanvasAp
   const store = useMemo(() => createDesktopStore(account.id, native && !stage ? createStoreChannel(JSON.stringify([client.baseUrl, account.id]), surface === 'desktop') : undefined, stage), [account.id, client.baseUrl]);
   const terminals = useMemo(() => native ? createTerminalTransport(JSON.stringify([client.baseUrl, account.id])) : null, [client.baseUrl, account.id]);
   const state = useDesktopState(store);
-  const [error, setError] = useState(store.error());
+  const [error, setError] = useState('');
+  const saveError = useSyncExternalStore(store.subscribe, store.error);
   const [settings, setSettings] = useState(new URLSearchParams(location.search).get('action') === 'settings');
   const [mounts, setMounts] = useState(new URLSearchParams(location.search).get('action') === 'mounts');
   const query = useMemo(() => new URLSearchParams(location.search), []);
@@ -114,7 +111,10 @@ function Workspace({ client, account, logout, changeServer }: { client: CanvasAp
   const tile = useCallback(() => { void tileWindows().catch(report); }, [report]);
   const openSettings = useCallback(() => setSettings(true), []);
   const openMounts = useCallback(() => setMounts(true), []);
-  const nativeKey = JSON.stringify([Object.values(state.layouts).flatMap(layout => layout.frames.flatMap(frame => frame.tabs.filter(tab => tab.kind === 'browser').map(tab => tab.id))), state.scope, layout?.frames.map(frame => [frame.id, frame.active, frame.pinned, frame.tabs.map(tab => [tab.id, tab.kind]), frame.tabs.find(tab => tab.id === frame.active)?.title]), layout?.focused, layout?.arrangement, state.gap, state.autoTile, state.placement, state.menu, state.toolbox.open]);
+  const browserTabs = useMemo(() => native && surface === 'desktop'
+    ? Object.values(state.layouts).flatMap(layout => layout.frames.flatMap(frame => frame.tabs.filter(tab => tab.kind === 'browser').map(tab => tab.id)))
+    : [], [state.layouts]);
+  const nativeKey = !native || surface !== 'desktop' ? '' : JSON.stringify([browserTabs, state.scope, layout?.frames.map(frame => [frame.id, frame.active, frame.pinned, frame.tabs.map(tab => [tab.id, tab.kind]), frame.tabs.find(tab => tab.id === frame.active)?.title]), layout?.focused, layout?.arrangement, state.gap, state.autoTile, state.placement, stage ? null : state.menu, stage ? null : state.toolbox.open]);
   const services: DesktopServices = { client, store, state, scope, layout, account: account.email || account.id, covered: stage && (settings || mounts || state.menu !== 'hidden' || state.toolbox.open), native, report, settings: openSettings, mounts: openMounts, logout, changeServer, tile };
   useEffect(() => () => store.dispose(), [store]);
   useEffect(() => installAutomation(store), [store]);
@@ -135,18 +135,23 @@ function Workspace({ client, account, logout, changeServer }: { client: CanvasAp
     return () => { document.removeEventListener('keydown', trap, true); if (previous?.isConnected) previous.focus(); };
   }, [settings, mounts]);
   useEffect(() => {
+    if (!nativeKey) return;
     const namespace = JSON.stringify([client.baseUrl, account.id]);
-    void syncWindows(state, namespace).catch(report);
+    let live = true;
+    void syncWindows(state, namespace, browserTabs).then(() => {
+      if (live) window.dispatchEvent(new Event('desktop:context-ready'));
+    }).catch(report);
+    return () => { live = false; };
   }, [nativeKey, store]);
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
       if (event.repeat || event.isComposing || (stage && document.querySelector('[aria-modal=true]'))) return;
       try {
-        if (stage && event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowLeft', 'ArrowRight'].includes(event.code)) {
+        if (surface === 'desktop' && event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowLeft', 'ArrowRight'].includes(event.code)) {
           event.preventDefault();
           event.stopImmediatePropagation();
           const current = store.get();
-          if (event.code === 'ArrowLeft') store.dispatch({ type: 'menu', mode: current.menu === 'hidden' ? 'show' : 'cycle' });
+          if (event.code === 'ArrowLeft') store.dispatch(current.menu === 'm2' ? { type: 'preferences', patch: { menu: 'm1' } } : { type: 'menu', mode: 'show' });
           else if (current.previous) store.dispatch({ type: 'navigate', scope: current.previous });
           return;
         }
@@ -192,7 +197,7 @@ function Workspace({ client, account, logout, changeServer }: { client: CanvasAp
     if (link) { event.preventDefault(); void invoke('desktop_open_web', { path: link.getAttribute('href') }).catch(report); }
   }}>
     {surface === 'canvas' ? frame ? <CanvasWindow frame={frame} services={services} /> : <div className="ds-empty">This canvas has been closed.</div> : surface === 'toolbox' ? <Toolbox {...services} /> : stage ? <Stage {...services}/> : <MainMenu {...services}/>}
-    {error && <div className="ds-toast" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError('')}><X size={15} /></button></div>}
+    {(error || saveError) && <div className="ds-toast" role="alert"><span>{error || saveError}</span>{error && <button aria-label="Dismiss error" onClick={() => setError('')}><X size={15} /></button>}</div>}
     {settings && <Settings services={services} close={() => setSettings(false)} />}
     {mounts && <div className="ds-dialog-backdrop"><section className="ds-mounts" role="dialog" aria-modal="true" aria-label="Mounts and connections"><button className="ds-icon-button ds-mounts-close" autoFocus aria-label="Close mounts" onClick={() => setMounts(false)}><X size={18} /></button>{native ? <Suspense fallback={<p>Opening mounts…</p>}><MountSetup /></Suspense> : <p>Mount management is available in the native desktop app.</p>}</section></div>}
   </div></TerminalTransportContext.Provider>;

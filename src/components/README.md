@@ -9,17 +9,15 @@ the current path. `shell/Switcher` previews workspaces and trees and commits
 the selected scope on Enter. `PageHost` measures visible website bounds.
 The shell hides those native views when a navigation panel or settings opens.
 
-`MainMenu` renders M0/M1/M2 in either a left or top placement. It hosts the web UI rail, section lists and entity trees and does not create native windows. `CanvasWindow` owns tabs and
-contextual content rendering. `Toolbox` owns global/context applets and dispatches
-layout operations. `Settings` modifies presentation preferences. `shell/Desktop`
-selects the surface, owns authentication, live events, shortcuts and the store;
-`shell/native` reconciles native windows separately from local interaction state.
-
-To add a widget, give it a folder, export a component accepting `DesktopServices`,
-and add its descriptor to `desktopWidgets` in `shell/Desktop.tsx`. Mount it in the
-appropriate host surface. Native surface creation belongs in the Rust host;
-widgets should remain usable without Tauri so a later phone host can reuse them.
-The descriptor list is an extension catalog, not a dynamic plugin loader.
+`MainMenu` owns the native navigator and compact window controls.
+`shell/Switcher` fetches workspace trees and keeps the cursor, filter, viewport
+and expanded branches local. Selecting a path restores its windows. Opening documents additionally finds
+or creates a content tab. `WindowList` presents the current layout alongside
+the KWin session’s managed windows.
+`CanvasWindow` owns tabs and loads web content on demand. `Toolbox` owns
+global and context applets. `Settings` modifies presentation preferences.
+`shell/Desktop` selects the surface and owns authentication, live events,
+shortcuts and the store. `shell/native` reconciles native windows.
 
 Use `store.dispatch(action)` with the shared action reducer. Native windows
 apply actions optimistically and send them to the menu host, which is the sole

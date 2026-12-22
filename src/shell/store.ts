@@ -28,11 +28,14 @@ export function createDesktopStore(account: string, channel?: StoreChannel, stag
   let serialized: string | null | undefined;
   let error = '';
   const listeners = new Set<() => void>();
-  function read() {
+  function read(startup = false) {
     try {
       const raw = storage.getItem(key);
       if (raw === serialized) { error = ''; return; }
       const restored = parseState(raw);
+      if (startup && channel?.owner && (restored.menu === 'hidden' || restored.menu === 'm0')) {
+        restored.menu = restored.scope ? 'm2' : 'm1';
+      }
       const normalized = JSON.stringify(restored);
       if (raw !== null && normalized !== raw && (!channel || channel.owner)) storage.setItem(key, normalized);
       serialized = raw === null ? null : normalized;
@@ -41,7 +44,7 @@ export function createDesktopStore(account: string, channel?: StoreChannel, stag
     }
     catch (e) { error = String(e); }
   }
-  read();
+  read(true);
   let authoritative = state;
   let epoch: string = crypto.randomUUID();
   let revision = 0;
@@ -60,15 +63,37 @@ export function createDesktopStore(account: string, channel?: StoreChannel, stag
     if (!pending.size) authoritative = state;
     if (state !== previous) notify();
   };
+  // The fullscreen host has no peer waiting for a serialized snapshot.
+  // Coalesce writes after input and flush before the webview goes away.
+  let pendingSave: ReturnType<typeof setTimeout> | undefined;
+  function flush() {
+    if (pendingSave === undefined) return;
+    clearTimeout(pendingSave);
+    pendingSave = undefined;
+    try {
+      const raw = JSON.stringify(state);
+      if (raw !== serialized) storage.setItem(key, raw);
+      serialized = raw;
+    } catch (e) {
+      error = String(e);
+      notify();
+    }
+  }
   const commit = (command: DesktopCommand) => {
     if (error) throw new Error(error);
-    let next = validateState(desktopAction(state, command));
-    if (stage && next.scope !== state.scope) next = { ...next, menu: 'hidden', toolbox: { ...next.toolbox, open: false } };
+    let next = desktopAction(state, command);
     if (next === state) return false;
-    const raw = JSON.stringify(next);
-    if (raw === serialized) return false;
-    storage.setItem(key, raw);
-    serialized = raw;
+    if (next.layouts === state.layouts) validateState({ ...next, layouts: {} });
+    else next = validateState(next);
+    if (stage && next.scope !== state.scope && command.action.type !== 'select-path') next = { ...next, menu: 'hidden', toolbox: { ...next.toolbox, open: false } };
+    if (stage) {
+      pendingSave ??= setTimeout(flush, 40);
+    } else {
+      const raw = JSON.stringify(next);
+      if (raw === serialized) return false;
+      storage.setItem(key, raw);
+      serialized = raw;
+    }
     state = next;
     authoritative = next;
     revision++;
@@ -114,10 +139,11 @@ export function createDesktopStore(account: string, channel?: StoreChannel, stag
     get: () => state,
     error: () => error,
     subscribe: (listener: () => void) => {
+      if (!listeners.size && stage) window.addEventListener('pagehide', flush);
       if (!listeners.size && !channel) window.addEventListener('storage', onStorage);
       listeners.add(listener);
       connect();
-      return () => { listeners.delete(listener); if (!listeners.size) { disconnect?.(); disconnect = undefined; window.removeEventListener('storage', onStorage); } };
+      return () => { listeners.delete(listener); if (!listeners.size) { disconnect?.(); disconnect = undefined; window.removeEventListener('storage', onStorage); window.removeEventListener('pagehide', flush); } };
     },
     dispatch: (action: DesktopAction) => {
       connect();
@@ -131,13 +157,13 @@ export function createDesktopStore(account: string, channel?: StoreChannel, stag
           pending.delete(command.id); rebase(); channel.report(error);
         });
       } else {
-        if (!channel) read();
+        if (!channel && !stage) read();
         if (error) throw new Error(error);
         const changed = commit(command);
         if (channel && changed) publish();
       }
     },
-    dispose: () => { disconnect?.(); disconnect = undefined; window.removeEventListener('storage', onStorage); },
+    dispose: () => { flush(); disconnect?.(); disconnect = undefined; window.removeEventListener('storage', onStorage); window.removeEventListener('pagehide', flush); },
   };
 }
 export type DesktopStore = ReturnType<typeof createDesktopStore>;

@@ -105,16 +105,17 @@ test('pinned frames follow paths with their tabs and placement identity, includi
   pinned.tabs[0].documentLayout = 'table';
   const nextScope = { ...incident, path: '/next' };
   state = navigate(state, nextScope);
-  assert.deepEqual(state.layouts[scopeKey(nextScope)].frames, [pinned]);
+  assert.equal(state.layouts[scopeKey(nextScope)].frames[0], pinned);
+  assert.equal(state.layouts[scopeKey(nextScope)].frames[1].tabs[0].kind, 'content');
   assert.equal(state.layouts[firstKey].frames.length, 1);
   state = parseState(JSON.stringify(state));
   state = navigate(state, incident);
   assert.equal(state.layouts[firstKey].frames[0].id, pinned.id);
   assert.equal(state.layouts[firstKey].frames[0].tabs[0].documentLayout, 'table');
   assert.equal(state.layouts[firstKey].frames.length, 2);
-  assert.equal(state.layouts[scopeKey(nextScope)].frames.length, 0);
+  assert.equal(state.layouts[scopeKey(nextScope)].frames.length, 1);
   state = updateLayout(state, firstKey, layout => ({ ...layout, frames: layout.frames.map(frame => ({ ...frame, pinned: false })) }));
-  assert.equal(navigate(state, nextScope).layouts[scopeKey(nextScope)].frames.length, 0);
+  assert.equal(navigate(state, nextScope).layouts[scopeKey(nextScope)].frames.length, 1);
 });
 
 test('in-page searches preserve their query without replacing a pinned canvas', () => {
@@ -172,8 +173,8 @@ test('dragging tabs preserves identity across ordering and window merges', () =>
 });
 
 test('a shortcut from a dormant native window cannot close the current context tab', () => {
-  const original = navigate(initialState(), incident);
-  const frame = original.layouts[scopeKey(incident)].frames[0];
+  const original = updateLayout(navigate(initialState(), incident), scopeKey(incident), layout => addCanvas(layout, 'notes'));
+  const frame = original.layouts[scopeKey(incident)].frames[1];
   const current = navigate(original, { ...incident, path: '/different' });
   assert.equal(tabAction(current, 'close-tab', frame.id), current);
 });

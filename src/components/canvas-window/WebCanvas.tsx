@@ -20,20 +20,9 @@ import { CanvasRowContext, MAIN_COLUMN, type CanvasEntrySpec, type CanvasRowValu
 import { isBare, isFullBleed } from '@web/components/shell/route-chrome';
 import { getDocumentDisplayInfo } from '@web/lib/document-display';
 import type { Document } from '@web/types/workspace';
-import { MenuBar } from '@web/components/shell/MenuBar';
-import { M2Content } from '@web/components/shell/MenuPanelArea';
-import { useMenu } from '@web/components/shell/use-menu';
-import { WorkspaceList } from '@web/components/menu/workspaces/WorkspaceList';
-import { ContextList } from '@web/components/menu/contexts/ContextList';
-import { AgentList } from '@web/components/menu/agents/AgentList';
-import { AdminMenu } from '@web/components/menu/admin/AdminMenu';
-import { SettingsMenu } from '@web/components/menu/settings/SettingsMenu';
-import { AppsMenu } from '@web/components/menu/apps/AppsMenu';
 import { ToolboxPanel } from '@web/components/toolbox/ToolboxPanel';
 import { AddPanel } from '@web/components/toolbox/AddPanel';
-import { useToolbox } from '@web/components/toolbox/use-toolbox';
 import type { CanvasKind } from '../../desktop-state';
-import type { DesktopState } from '../../shell/model';
 import { documentLocation, webTitle } from '../../shell/model';
 import '../../web-host.css';
 
@@ -45,30 +34,7 @@ import '../../web-host.css';
 export type WebOpen = (entry: { location: string; title: string }, side: boolean) => void;
 
 function toPath(to: To): string { return createPath(typeof to === 'string' ? parsePath(to) : to); }
-type MenuOptions = { level: DesktopState['menu']; setLevel: (level: DesktopState['menu']) => void; toolbox: () => void };
-function WebMenu({ level, setLevel, toolbox }: MenuOptions) {
-  const { state, dispatch } = useMenu();
-  const { state: tools, closeT1 } = useToolbox();
-  const applied = useRef(level);
-  const pending = useRef(false);
-  useEffect(() => {
-    if (level !== applied.current) {
-      applied.current = level;
-      pending.current = true;
-      dispatch({ type: 'RESTORE_MENU', menu: { ...state, m0Open: true, m1Open: level === 'm1', m2Open: level === 'm2', m2View: level === 'm2' ? 'detail' : null, activeSection: state.activeSection || 'workspaces' } });
-    }
-  }, [level, state, dispatch]);
-  useEffect(() => {
-    const next = state.m2Open ? 'm2' : state.m1Open ? 'm1' : 'm0';
-    if (pending.current) { if (next === level || level === 'hidden') pending.current = false; return; }
-    if (level !== 'hidden' && next !== applied.current) { applied.current = next; setLevel(next); }
-  }, [level, state.m1Open, state.m2Open]);
-  useEffect(() => { if (tools.t1Open) { closeT1(); toolbox(); } }, [tools.t1Open, closeT1, toolbox]);
-  const section = state.activeSection;
-  return <div className="desktop-navigation"><MenuBar />{level !== 'hidden' && level !== 'm0' && <div className="desktop-navigation-panel">{level === 'm2' ? <M2Content /> : section === 'contexts' ? <ContextList /> : section === 'agents' ? <AgentList /> : section === 'admin' ? <AdminMenu /> : section === 'settings' ? <SettingsMenu /> : section === 'apps' ? <AppsMenu /> : <WorkspaceList />}</div>}</div>;
-}
-
-export default memo(function WebCanvas({ location, onNavigate, onBack, open, menu, kind, windowView }: { location: string; onNavigate: (next: string) => void; onBack: (steps: number) => void; open: WebOpen; menu?: MenuOptions; kind?: CanvasKind; windowView?: React.ContextType<typeof ContentWindowContext> }) {
+export default memo(function WebCanvas({ location, onNavigate, onBack, open, kind, windowView }: { location: string; onNavigate: (next: string) => void; onBack: (steps: number) => void; open: WebOpen; kind?: CanvasKind; windowView?: React.ContextType<typeof ContentWindowContext> }) {
   const container = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   useEffect(() => {
@@ -106,7 +72,7 @@ export default memo(function WebCanvas({ location, onNavigate, onBack, open, men
           <RouteContext.Provider value={{ outlet: null, matches: [], isDataRoute: false }}>
             <MenuProvider><AgentSessionProvider><ToolboxProvider><LensFeedProvider>
               <SideViewContext.Provider value={sideView}><CanvasRowContext.Provider value={row}><DocumentModalProvider>
-                {menu ? <WebMenu {...menu} /> : <div className="flex h-full min-w-0 overflow-hidden"><div className="flex-1 min-w-0 overflow-auto"><Routes>{shellRoutes}</Routes></div><AddPanel /><ToolboxPanel /></div>}
+                <div className="flex h-full min-w-0 overflow-hidden"><div className="flex-1 min-w-0 overflow-auto"><Routes>{shellRoutes}</Routes></div><AddPanel /><ToolboxPanel /></div>
               </DocumentModalProvider></CanvasRowContext.Provider></SideViewContext.Provider>
             </LensFeedProvider></ToolboxProvider></AgentSessionProvider></MenuProvider>
           </RouteContext.Provider>

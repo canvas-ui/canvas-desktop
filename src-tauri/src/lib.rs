@@ -57,6 +57,7 @@ pub fn run() {
             fuse::mount_action,
             fuse::mount_status,
             browser::open_browser,
+            desktop::desktop_windows,
             desktop::desktop_sync,
             desktop::desktop_prepare,
             desktop::desktop_frame,
@@ -142,13 +143,16 @@ pub fn run() {
 
 #[cfg(target_os = "linux")]
 fn configure_linux_renderer() {
-    // NVIDIA's DMA-BUF path can produce blank surfaces. Disable that path while
-    // retaining accelerated compositing and alpha; explicit settings win.
-    // https://github.com/tauri-apps/tauri/issues/9394
+    // Avoid direct DMA-BUF presentation on NVIDIA. Shared memory keeps
+    // WebKit's accelerated compositor available for the page itself.
     let nvidia = std::path::Path::new("/proc/driver/nvidia/version").exists()
         || std::env::var("__GLX_VENDOR_LIBRARY_NAME").as_deref() == Ok("nvidia");
-    if nvidia && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    if nvidia
+        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+        && std::env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
+        && std::env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
+    {
+        std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
     }
     // CLUTTER_BACKEND does not select GTK's display backend. Honor an existing
     // X11 preference without overriding a user's explicit GDK_BACKEND choice.

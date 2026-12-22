@@ -1,8 +1,9 @@
 # canvas · desktop
 
-Canvas Desktop opens one fullscreen Tauri window after sign-in. Choose a
-workspace and a path to restore that location’s canvases, tabs and focus.
-The desktop hosts the same document views, editors and widgets as canvas-web.
+Canvas Desktop starts with a workspace navigator in its own Tauri window.
+Select a path to restore its windows, tabs and focus. The Windows panel lists
+its canvases, managed applications and pins. Pinned canvases keep their
+original content as you switch contexts.
 
 ## Run
 
@@ -24,31 +25,80 @@ Choose a saved remote or a server, then sign in with email/password or an API
 token. “More sign-in options” opens the shared web login. For a browser
 preview, run `pnpm dev` and open http://localhost:1420.
 
+## Tree navigation
+
+Choose a workspace to see its trees. Selecting an inactive workspace starts it.
+The navigator caches recent trees and renders only the rows around the viewport.
+Moving the cursor and expanding folders leave your current context in place.
+
+- **↑ / ↓** move the cursor. **Page Up / Page Down** jump one screen.
+  **Home / End** go to the ends of the tree when the search field is empty.
+- **→** expands a folder or enters its first child. **←** folds a folder or
+  moves to its parent. Click a chevron to expand or fold with the mouse.
+- **Single-click** a label or press **Space** with an empty filter to activate
+  a context. Its existing windows return. If the standalone document list is
+  open, it follows you in the same window. If closed, it stays closed on new paths.
+  Click a window in the overview to focus it.
+- **Double-click**, press **Enter**, or choose **Open documents** to open the
+  document list in a canvas. An existing list tab is reused.
+- Type to search names and full paths, including inside folded folders.
+  **Escape** dismisses navigation.
+- **Alt+W / Alt+E** cycle through trees. In the navigator or fullscreen desktop,
+  **Alt+Left** opens the tree and a second press shows workspaces.
+  **Alt+Right** returns to the previous context.
+
 ## Fullscreen desktop
 
-- **Alt+Left** opens the current tree. Press again to choose a workspace.
-  Type to filter by name or full path, use **↑ / ↓** to select and **Enter**
-  to open. **Alt+W / Alt+E** cycle through the workspace's trees while the
-  switcher is open. **Escape** cancels. Selecting an inactive workspace starts it.
-- **Alt+Right** returns to the previous context. Press again to switch back.
-  These shortcuts work inside Canvas. The top bar provides mouse controls.
+Choose **Desktop settings → Presentation → Fullscreen desktop** to display
+canvases in one window. Switching presentation reloads the desktop. The browser
+preview uses this presentation and shows the navigator first on a fresh profile.
+
 - **Ctrl+Alt+Space** toggles the toolbox. For a two-pane overview open Email
   with **as tab** checked, then uncheck it and open Tasks. Drag the divider,
   focus it and use the arrow keys, or double-click to reset. The two-column
   split, active tabs and focused canvas are saved per path on this device.
 - The canvas selector in the top bar switches focus, including in Focus layout.
-  Use the hamburger menu for the full web navigation rail and settings for
-  presentation preferences. Switching presentation reloads the desktop.
 - The previous content layout stays mounted with effects suspended for up
   to four panes, excluding browser and terminal layouts. Website tabs load
   on demand. Four hidden website views can stay warm. Older tabs reopen
   from their URL, so unsaved web forms may be lost. On Linux, native WebKit
   views occupy measured GTK overlay rectangles and hide for shell panels.
 
+## Context windows on KDE Plasma
+
+Choose a Canvas path, then focus a terminal or another application and press
+**Ctrl+Alt+B** to attach that window. Press again to release it. In **Desktop
+settings → Context windows**, choose **This context**, **Pinned**, or **Unmanaged**
+for any normal application window. Selecting **This context** for a window
+from another project moves it here. Refresh the list after opening more windows.
+Automatic attachment is off by default. When enabled it includes new normal
+windows opened on the current desktop, including those launched outside Canvas.
+
+**Ctrl+Alt+Left** cycles navigation globally. **Ctrl+Alt+Right** returns to the previous
+context. Plasma lets you reassign these shortcuts in System Settings → Shortcuts
+→ KWin. Direct shortcuts such as **Ctrl+Alt+2** for the tree may be unassigned if the key is already taken. The navigator keeps recently visited trees in memory, renders the visible
+rows and supports **Page Up** and **Page Down**. Arrow keys move the selection.
+Click or press **Enter** to switch.
+
+A resident KWin script moves attached windows from inactive contexts to dedicated
+virtual desktops created on demand. The selected group returns to the current
+desktop with its last focused window. Pinned windows stay on the working desktop.
+The script leaves minimized windows minimized and ignores Canvas's own windows.
+Applications keep running locally, including SSH sessions. A switch never
+relaunches a closed application. Window assignments last for this desktop session.
+Releasing a window restores its initial desktop membership when available.
+Signing out, changing presentation or quitting normally releases all assignments
+and removes empty virtual desktops created by Canvas. After a crash, use Plasma's
+overview to recover windows from the Canvas desktops.
+
+Use **Separate windows** to work with native applications side by side. With
+fullscreen presentation, another window can cover the Canvas surface and vice
+versa. Pinning controls context visibility, independently of stacking order.
+
 ## Separate windows
 
-Select **Desktop settings → Presentation → Separate windows** for independent
-native canvases, a compact menu and a floating toolbox. Closing the menu
+**Separate windows** is the native default. The navigator, canvases and toolbox
+each have their own window. Closing the menu
 keeps the tray running. The tray provides menu, mounts, minimize all, settings,
 logout, restart UI, and two quit controls. **Quit** leaves mounts running.
 **Quit and unmount all mounts (N)** stops desktop-managed mount processes and
@@ -73,7 +123,7 @@ any webui list opens a desktop tab, or a new window on shift.
 
 ### Working with separate windows
 
-- M0 is the application menu; M1 lists workspaces; M2 navigates a workspace tree.
+- M0 shows compact controls. M1 lists workspaces. M2 navigates a workspace tree.
 - Selecting a path restores its windows, tabs, active tabs, and arrangement.
 - Context queries use the selected workspace, tree, tree type, and path. Notes,
   files, emails, messages, and saved tabs use the existing server schema filters.
@@ -110,7 +160,7 @@ the toolbox remembers them per path. Expanded and collapsed controls have separa
 bounds, so opening a panel restores its last size. Drag the toolbox by its header
 (or the margin around the collapsed launcher).
 
-On KDE Plasma the shell talks to KWin over the session bus (short KWin scripts,
+On KDE Plasma the shell talks to KWin over the session bus (resident context controller and short placement scripts,
 `src-tauri/src/desktop/kwin.rs`). Each saved window also records its virtual
 desktop(s) and compositor output; a canvas moved to desktop 6 returns to desktop 6
 when its path is opened again, falling back to the desktop at the same position
@@ -182,13 +232,22 @@ cd ..
 node scripts/check-shell.mjs --native
 node scripts/check-shell.mjs --native --stage --window-manager
 node scripts/check-shell.mjs --native --stage --wayland
+node scripts/check-shell.mjs --native --scroll --wayland
+node scripts/check-shell.mjs --native --working-sets
+node scripts/check-shell.mjs --native --working-sets --x11
 ```
 
 Browser checks use a local fixture server and headless Chrome. They cover login,
 server isolation, scoped queries, per-path restoration, tabs, detach/close,
 keyboard navigation, split restoration, a narrow toolbox, and the shared-web handoff.
-Screenshots are written to `/tmp/canvas-desktop-foundation.png`,
+Screenshots are written to `/tmp/canvas-tree.png`, `/tmp/canvas-desktop-foundation.png`,
 and `/tmp/canvas-desktop-toolbox-mobile.png`.
+The working-set check starts a private KWin session on Wayland or X11 and 14 GTK windows
+using Python with PyGObject and GTK 3. It tests context membership, minimization,
+focus, pinning, moving, capturing and releasing windows, and keyboard navigation and deep scrolling
+on a tree of 100,000 nodes. It measures synthetic key processing and animation
+frame intervals. These measurements exclude physical display latency.
+
 The stage checks use Xvfb with xfwm4 or virtual KWin Wayland. They check
 native page bounds and visibility after a split resize, menu reveal, context
 switch and return. A 30-tab collection exercises lazy loading and eviction.
@@ -200,11 +259,12 @@ It checks exact bounds through context/panel changes and a full process restart,
 including a move immediately before quit. Add `--window-manager` to also run
 maximize/minimize restoration checks with `xfwm4` inside the isolated Xvfb session.
 
-The tests log click-to-next-animation-frame timings. These are scheduling
-observations on test machines, not input-to-photon measurements or a sub-20 ms
-native latency guarantee. The initial software-rendered Xvfb run reached about
-32–33 ms, including an explicit composited Xvfb comparison. A real desktop
-session and input-to-paint profiling are needed before claiming the latency target.
+The scroll test opens the web document list with 200 fixture documents in a
+private KWin session. It logs WebKit’s acceleration policy and animation frame
+intervals during scripted scrolling. Repeat with
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` to compare with acceleration disabled.
+Frame callbacks measure scheduling. Physical input, visible pixel updates
+and cold canvas startup need separate measurements.
 
 ## Shared frontend build
 
@@ -293,26 +353,22 @@ Stable links always download the latest published release:
 Publication verifies and uploads these aliases before marking the release Latest.
 Original versioned filenames remain available for pinned downloads.
 
-## Linux / NVIDIA blank window
+## Linux rendering on NVIDIA
 
-Before GTK/WebKit starts, desktop applies `WEBKIT_DISABLE_DMABUF_RENDERER=1`
-when a proprietary NVIDIA driver is detected via `/proc/driver/nvidia/version`
-or `__GLX_VENDOR_LIBRARY_NAME=nvidia`. Accelerated compositing remains enabled
-for performance and transparent surfaces. Explicit environment values are
-preserved. When `CLUTTER_BACKEND=x11` is set, desktop also defaults
-`GDK_BACKEND=x11`; an explicit GTK backend setting takes precedence.
+On proprietary NVIDIA systems Canvas sets `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1`
+before starting GTK. WebKitGTK 2.52.6 can use GPU rendering with shared-memory
+presentation. Canvas respects explicit DMA-BUF renderer settings.
+`CLUTTER_BACKEND=x11` selects X11 when `GDK_BACKEND` is unset.
 
-To isolate a driver-related Wayland blank surface, launch an X11 session of the
-app with DMA-BUF disabled:
+If the surface stays blank, quit the tray instance and try the software path.
+This can slow down scrolling.
 
 ```sh
-GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev
+WEBKIT_DISABLE_DMABUF_RENDERER=1 pnpm run tauri dev
 ```
 
-Replace `npm run tauri dev` with `canvas-desktop` for an installed build. Quit
-any existing tray instance before relaunching. As a diagnostic last resort,
-`WEBKIT_DISABLE_COMPOSITING_MODE=1` requests software compositing; this is an
-explicit opt-in because it reduces rendering performance and can affect alpha.
+Add `GDK_BACKEND=x11` to test X11. For an installed build replace
+`pnpm run tauri dev` with `canvas-desktop`.
 
 ## Rebuilding the desktop UI
 
@@ -362,14 +418,18 @@ fixture CA/imports. Platform runtime validation must pass before claiming suppor
 
 ### Tiling and reusable windows
 
-Desktop uses the web UI's navigation menus, document lists, editors and tool panels.
+Desktop uses its own tree navigator and the web UI's document lists, editors and tool panels.
 Preferences offers automatic tiling beside the menu or manual window placement.
 The toolbox selects columns, grid or focus order and the gap; tiling preserves
 frame order and respects the menu's actual position on its monitor.
 
-Pin a canvas with the pin button in its tab bar to reuse that window across tree
-navigation. Its tabs, selected view, document layout and monitor placement stay
-with it while the selected data path changes. Pinned windows remain visible in
+The standalone document list keeps its native window and tab when navigating
+between paths. Its address, search, view and document layout follow the selected
+path. Windows containing other tabs stay with their saved context.
+
+Use the pin button in a tab bar to keep a canvas visible across contexts.
+Its tabs, selected view, document layout and monitor placement stay with it.
+Data stays bound to the path where you pinned it. Pinned windows remain visible in
 focus mode and tiling arranges other windows around them. Unpin to return the
 window to the current path's layout.
 

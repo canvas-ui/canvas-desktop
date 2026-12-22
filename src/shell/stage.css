@@ -2,7 +2,7 @@
 .ds-full .ds-stage { position:absolute; inset:0; display:flex; flex-direction:column; gap:0; padding:0 12px 12px }
 .ds-bar { display:flex; height:46px; gap:6px; align-items:center; flex-shrink:0; padding-right:42px }
 .ds-bar .ds-path { display:flex; align-items:center; gap:14px; min-width:0; padding:6px }
-.ds-path span,.ds-switch small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:12px var(--ds-mono); color:#66715b }
+.ds-path span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:12px var(--ds-mono); color:#66715b }
 .ds-bar select { min-width:70px; max-width:27vw; padding:4px 8px; background:transparent; color:inherit; border:0; font:12px var(--ds-sans) }
 .ds-full .ds-canvas-stage { position:relative; display:grid; gap:var(--ds-gap); flex:1; min-height:0; overflow:auto; grid-auto-flow:column; padding:0; grid-auto-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
 .ds-full .ds-arrangement-grid { grid-auto-flow:row; grid-template-columns:repeat(auto-fit,minmax(min(100%,450px),1fr)); grid-template-rows:none; grid-auto-rows:minmax(240px,1fr) }
@@ -17,30 +17,9 @@
 .ds-full .tb-launcher-hint { display:none }
 .ds-full .tb-launcher { width:32px; height:32px }
 .ds-shade { position:absolute; inset:0; background:#18241133; z-index:40 }
-.ds-shade .mm-container,.ds-switch { position:absolute; inset:10px auto 10px 10px; width:min(368px,calc(100% - 20px)); display:flex; flex-direction:column; overflow:hidden; border-radius:12px; box-shadow:0 12px 50px #19281030 }
-.ds-switch { background:var(--ds-paper); padding:14px; gap:12px }
-.ds-switch header,.ds-switch label,.ds-switch nav,.ds-switch button[role=option] { display:flex; align-items:center; gap:10px }
-.ds-switch header strong { flex:1; font-size:15px; font-weight:550; padding-left:6px }
-.ds-switch label { padding:9px 12px; color:#657658; border-radius:8px; border:1px solid var(--ds-line); background:#fff }
-.ds-switch label:focus-within { border-color:#94a984 }
-.ds-switch label input { outline:none!important; border:0; background:none; color:var(--ds-ink); width:100%; font:inherit }
-.ds-switch nav { overflow:auto; gap:4px }
-.ds-switch nav button { padding:7px 10px; border-radius:7px; white-space:nowrap }
-.ds-switch nav button[aria-pressed=true] { background:var(--ds-control)!important; color:white!important }
-.ds-switch [role=listbox] { flex:1; overflow:auto }
-.ds-switch button[role=option] { width:100%; padding:10px; border-radius:7px; text-align:left }
-.ds-switch button[role=option]:hover { background:#e9ecdf }
-.ds-switch button[role=option] span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis }
-.ds-switch small { display:block; font-size:10px; padding-top:3px }
-.ds-switch footer { font-size:11px; color:#66715b; padding:6px }
-@media(prefers-reduced-motion:no-preference) { .ds-switch { animation:ds-reveal .11s ease-out } }
-@keyframes ds-reveal { from { transform:translateX(-20px); opacity:.5 } }
 .ds-full .cw-tab { flex-shrink:0; max-width:180px }
 .ds-full .cw-tabs { scrollbar-width:thin }
 .ds-bar .ds-path { margin-right:auto!important }
 
-.ds-switch button[role=option][aria-selected=true] { background:#dee8cd!important }
-.ds-full .ds-switch label input { background:transparent; padding:2px; border:none }
 .ds-full .ds-bar select { background:transparent; padding:4px 8px; border:0 }
 .ds-full .ds-bar select option { background:var(--ds-paper); color:var(--ds-ink) }
-.ds-full .ds-switch [role=option] svg { flex-shrink:0 }

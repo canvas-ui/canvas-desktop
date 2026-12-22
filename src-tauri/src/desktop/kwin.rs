@@ -1,7 +1,7 @@
 //! KDE Plasma bridge. No toolkit exposes virtual desktops, and on Wayland GTK
 //! can neither read nor set a toplevel's position. KWin's scripting interface
-//! on the session bus does both, for X11 and Wayland windows alike. Each call
-//! loads a tiny script that reports back to this process over DBus.
+//! on the session bus does both. A resident script owns live window groups.
+//! Geometry snapshots and placement use separate single-shot scripts.
 use super::Rect;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -92,12 +92,34 @@ struct Op<'a> {
 
 type Results = Arc<(Mutex<HashMap<String, String>>, Condvar)>;
 struct Receiver {
+    owner: String,
+    commands: async_channel::Receiver<String>,
     results: Results,
 }
 #[zbus::interface(name = "com.idncstreams.desktop.KWin")]
 impl Receiver {
-    fn action(&self, action: String) {
-        if !["m0", "m1", "m2", "cycle-menu"].contains(&action.as_str()) {
+    // KWin scripting supports asynchronous outbound calls. Hold one request
+    // open until a command arrives, renewing before the D-Bus reply timeout.
+    async fn next(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<String> {
+        self.check_sender(&header)?;
+        Ok(futures_lite::future::race(
+            async { self.commands.recv().await.unwrap_or_default() },
+            async {
+                async_io::Timer::after(Duration::from_secs(12)).await;
+                String::new()
+            },
+        )
+        .await)
+    }
+
+    fn action(&self, action: String, #[zbus(header)] header: zbus::message::Header<'_>) {
+        if self.check_sender(&header).is_err() {
+            return;
+        }
+        if !["m0", "m1", "m2", "cycle-menu", "previous-context"].contains(&action.as_str()) {
             return;
         }
         if let Some(app) = APP.get() {
@@ -109,7 +131,15 @@ impl Receiver {
         }
     }
 
-    fn report(&self, token: String, payload: String) {
+    fn report(
+        &self,
+        token: String,
+        payload: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) {
+        if self.check_sender(&header).is_err() {
+            return;
+        }
         let (lock, ready) = &*self.results;
         if let Ok(mut results) = lock.lock() {
             results.insert(token, payload);
@@ -118,7 +148,20 @@ impl Receiver {
     }
 }
 
+impl Receiver {
+    fn check_sender(&self, header: &zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        if header.sender().map(|name| name.as_str()) == Some(self.owner.as_str()) {
+            Ok(())
+        } else {
+            Err(zbus::fdo::Error::AccessDenied(
+                "Only KWin can access this bridge".into(),
+            ))
+        }
+    }
+}
+
 struct Bridge {
+    commands: async_channel::Sender<String>,
     conn: zbus::blocking::Connection,
     service: String,
     results: Results,
@@ -157,32 +200,33 @@ fn connect() -> Result<Bridge, String> {
         return Err("disabled by CANVAS_DESKTOP_KWIN=0".into());
     }
     let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
-    let present: bool = conn
+    let owner: String = conn
         .call_method(
             Some("org.freedesktop.DBus"),
             "/org/freedesktop/DBus",
             Some("org.freedesktop.DBus"),
-            "NameHasOwner",
+            "GetNameOwner",
             &("org.kde.KWin",),
         )
         .map_err(|e| e.to_string())?
         .body()
         .deserialize()
         .map_err(|e| e.to_string())?;
-    if !present {
-        return Err("KWin is not on the session bus".into());
-    }
+    let (sender, commands) = async_channel::bounded(1);
     let results: Results = Arc::new((Mutex::new(HashMap::new()), Condvar::new()));
     conn.object_server()
         .at(
             PATH,
             Receiver {
+                owner,
+                commands,
                 results: results.clone(),
             },
         )
         .map_err(|e| e.to_string())?;
     let service = conn.unique_name().ok_or("no unique bus name")?.to_string();
     Ok(Bridge {
+        commands: sender,
         conn,
         service,
         results,
@@ -282,16 +326,7 @@ fn execute_script(bridge: &Bridge, body: &str, persistent: bool) -> Result<Strin
                 &(),
             )
             .map_err(|e| e.to_string())?;
-        let (lock, ready) = &*bridge.results;
-        let guard = lock.lock().map_err(|e| e.to_string())?;
-        let (mut results, _) = ready
-            .wait_timeout_while(guard, SCRIPT_TIMEOUT, |results| {
-                !results.contains_key(&token)
-            })
-            .map_err(|e| e.to_string())?;
-        results
-            .remove(&token)
-            .ok_or_else(|| "KWin script did not report back".to_string())
+        wait_for_report(bridge, token)
     })();
     if !persistent || result.is_err() {
         unload(bridge, &plugin);
@@ -304,6 +339,45 @@ fn execute_script(bridge: &Bridge, body: &str, persistent: bool) -> Result<Strin
     Ok(payload)
 }
 
+fn wait_for_report(bridge: &Bridge, token: String) -> Result<String, String> {
+    let (lock, ready) = &*bridge.results;
+    let guard = lock.lock().map_err(|e| e.to_string())?;
+    let (mut results, _) = ready
+        .wait_timeout_while(guard, SCRIPT_TIMEOUT, |results| {
+            !results.contains_key(&token)
+        })
+        .map_err(|e| e.to_string())?;
+    results
+        .remove(&token)
+        .ok_or_else(|| "KWin script did not report back".to_string())
+}
+
+pub(super) fn session(mut command: serde_json::Value) -> Result<serde_json::Value, String> {
+    let Some(bridge) = bridge() else {
+        return Ok(serde_json::Value::Null);
+    };
+    let token = format!("session-{}", bridge.seq.fetch_add(1, Ordering::SeqCst));
+    command["token"] = serde_json::json!(token);
+    bridge
+        .commands
+        .try_send(command.to_string())
+        .map_err(|_| "KWin session is unavailable")?;
+    let payload = wait_for_report(bridge, token)?;
+    let result: serde_json::Value = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+    if let Some(error) = result["error"].as_str() {
+        return Err(error.to_owned());
+    }
+    Ok(result)
+}
+
+pub(super) fn reset() {
+    if let Some(Some(_)) = BRIDGE.get() {
+        if let Err(e) = session(serde_json::json!({"action":"reset"})) {
+            eprintln!("KWin session cleanup: {e}");
+        }
+    }
+}
+
 /// KWin owns global shortcuts on both Plasma X11 and Wayland.
 /// Defaults can be reassigned in System Settings → Shortcuts → KWin.
 pub(super) fn install_shortcuts(app: tauri::AppHandle) -> Result<(), String> {
@@ -311,19 +385,14 @@ pub(super) fn install_shortcuts(app: tauri::AppHandle) -> Result<(), String> {
     let Some(bridge) = bridge() else {
         return Ok(());
     };
-    let script = r#"
-      try {
-        const actions = [["m0", "0"], ["m1", "1"], ["m2", "2"], ["cycle-menu", "Left"]];
-        for (const a of actions) {
-          if (!registerShortcut("Canvas-" + a[0], "Canvas " + a[0], "Ctrl+Alt+" + a[1], function () {
-            callDBus(__SERVICE__, __PATH__, __IFACE__, "Action", a[0]);
-          })) throw new Error("Cannot register Canvas " + a[0]);
-        }
-        __REPORT__(JSON.stringify({ok:true}));
-      } catch (e) { __REPORT__(JSON.stringify({error:String(e)})); }
-    "#.replace("__SERVICE__", &serde_json::json!(bridge.service).to_string())
-      .replace("__PATH__", &serde_json::json!(PATH).to_string())
-      .replace("__IFACE__", &serde_json::json!(IFACE).to_string());
+    let script = include_str!("kwin-session.js")
+        .replace("__PID__", &std::process::id().to_string())
+        .replace(
+            "__SERVICE__",
+            &serde_json::json!(bridge.service).to_string(),
+        )
+        .replace("__PATH__", &serde_json::json!(PATH).to_string())
+        .replace("__IFACE__", &serde_json::json!(IFACE).to_string());
     let result = execute_script(bridge, &script, true);
     if result.is_err() {
         unload(bridge, SHORTCUT_PLUGIN);
@@ -332,6 +401,7 @@ pub(super) fn install_shortcuts(app: tauri::AppHandle) -> Result<(), String> {
 }
 pub(super) fn remove_shortcuts() {
     if let Some(Some(bridge)) = BRIDGE.get() {
+        reset();
         unload(bridge, SHORTCUT_PLUGIN);
     }
 }

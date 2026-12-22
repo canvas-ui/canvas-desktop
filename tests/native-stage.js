@@ -15,6 +15,38 @@ window.addEventListener('DOMContentLoaded', async () => {
     const ui = window.__CANVAS_DESKTOP_UI__;
     const scope = {mode:'explorer',workspace:'universe',tree:'context',treeType:'context',path:'/work'};
     ui.dispatch({type:'navigate',scope});
+    if (window.__MEASURE_SCROLL__) {
+      const findList = () => [...document.querySelectorAll('.cw-web *')].find(el =>
+        el.clientHeight > 160 && el.scrollHeight > el.clientHeight + 300 && /auto|scroll/.test(getComputedStyle(el).overflowY));
+      await wait(findList);
+      await sleep(350);
+      const list = findList();
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      async function sample() {
+        const times = [];
+        list.scrollTop = 0;
+        let last = await frame();
+        for (let i=1;i<=80;i++) {
+          list.scrollTop = i * (list.scrollHeight-list.clientHeight) / 80;
+          const now = await frame();
+          times.push(now-last);
+          last = now;
+        }
+        check(list.scrollTop > 250, 'List did not scroll');
+        times.sort((a,b)=>a-b);
+        return {median:times[40],p95:times[76],max:times[79]};
+      }
+      const baseline = await sample();
+      const style = document.createElement('style');
+      style.textContent = '.cw-web * {backdrop-filter:none!important; -webkit-backdrop-filter:none!important}';
+      document.head.append(style);
+      const noBlur = await sample();
+      style.remove();
+      const repeat = await sample();
+      const {acceleration} = (await invoke('desktop_test_widget',{id:'main'}))[0];
+      await finish({ok:true, acceleration, list:list.className, height:list.scrollHeight, rows:list.querySelectorAll('tr').length,baseline,noBlur,repeat});
+      return;
+    }
     const url = 'http://127.0.0.1:1430/__page';
     for (let i=0;i<30;i++) ui.dispatch({type:'open-url',url:url+'?tab='+i});
     ui.dispatch({type:'open-url',url,side:true});

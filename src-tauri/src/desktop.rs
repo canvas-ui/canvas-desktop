@@ -65,7 +65,7 @@ struct Frame {
 /// Titles, active apps and ordinary focus changes do not change window geometry.
 fn needs_reconcile(previous: &Request, next: &Request) -> bool {
     previous.namespace != next.namespace
-        || previous.scope != next.scope
+        || (next.toolbox_open && previous.scope != next.scope)
         || previous.arrangement != next.arrangement
         || previous.gap != next.gap
         || previous.auto_tile != next.auto_tile
@@ -270,7 +270,7 @@ fn show_restored(
         // GTK show_all also reveals background page widgets. Restore tab visibility.
         urls::layout(app, window.label())?;
     }
-    if was_hidden && kwin::wayland_managed() {
+    if kwin::wayland_managed() {
         if let Some(saved) = geometry::load(app)?.get(key) {
             geometry::restore(window, saved, monitors, primary, min)?;
         }
@@ -322,8 +322,62 @@ fn build_surface(
     keyboard::install(&win(&window));
     Ok(window)
 }
+fn session_command(request: &Request, action: &str, id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "action": action, "id": id, "scope": request.scope,
+        "account": format!("{:x}", Sha256::digest(request.namespace.as_bytes()))
+    })
+}
+
 #[tauri::command]
-pub async fn desktop_sync(app: tauri::AppHandle, request: Request) -> Result<bool, String> {
+pub async fn desktop_windows(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    action: String,
+    id: String,
+    scope: String,
+) -> Result<serde_json::Value, String> {
+    if webview.label() != "main"
+        || !matches!(
+            action.as_str(),
+            "list" | "attach" | "pin" | "release" | "capture" | "manual" | "focus" | "focus-canvas"
+        )
+    {
+        return Err("Choose a window action in the desktop host".into());
+    }
+    let state = app.state::<DesktopState>();
+    let _operation = state.operations.lock().await;
+    let command = {
+        let request = state.request.lock().map_err(|e| e.to_string())?;
+        let current = request
+            .as_ref()
+            .filter(|r| r.scope == scope && !scope.is_empty())
+            .ok_or("Choose a context first")?;
+        if action == "focus-canvas" {
+            if current.stage || !current.frames.iter().any(|frame| frame.id == id) {
+                return Err("Canvas is no longer in this context".into());
+            }
+            let window = app
+                .get_window(&label(&app, current, &id))
+                .ok_or("Canvas is closed")?;
+            window.unminimize().map_err(|e| e.to_string())?;
+            window.set_focus().map_err(|e| e.to_string())?;
+            return Ok(serde_json::Value::Null);
+        }
+        session_command(current, &action, &id)
+    };
+    kwin::session(command)
+}
+
+#[tauri::command]
+pub async fn desktop_sync(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    request: Request,
+) -> Result<bool, String> {
+    if webview.label() != "main" {
+        return Err("Only the desktop host can switch contexts".into());
+    }
     let state = app.state::<DesktopState>();
     let _operation = state.operations.lock().await;
     if request.frames.len() > 24 || request.gap > 64 {
@@ -341,11 +395,26 @@ pub async fn desktop_sync(app: tauri::AppHandle, request: Request) -> Result<boo
     {
         urls::retain(&app, &request.browser_tabs).await?;
     }
+    let context_changed = previous
+        .as_ref()
+        .is_none_or(|old| old.scope != request.scope || old.namespace != request.namespace);
+    let activate = || {
+        if context_changed {
+            if let Err(error) = kwin::session(session_command(&request, "activate", "")) {
+                let _ = app.emit_to(
+                    "main",
+                    "desktop:error",
+                    format!("KWin context switch failed. {error}"),
+                );
+            }
+        }
+    };
     if request.stage {
         if previous.as_ref().is_none_or(|old| !old.stage) {
             let main = app.get_window("main").ok_or("Desktop is unavailable")?;
             main.set_fullscreen(true).map_err(|e| e.to_string())?;
         }
+        activate();
         *state.request.lock().map_err(|e| e.to_string())? = Some(request);
         return Ok(false);
     }
@@ -362,11 +431,14 @@ pub async fn desktop_sync(app: tauri::AppHandle, request: Request) -> Result<boo
                 }
             }
         }
+        activate();
         *app.state::<DesktopState>()
             .request
             .lock()
             .map_err(|e| e.to_string())? = Some(request);
-        return Ok(state.prepared.lock().map_err(|e| e.to_string())?.is_none());
+        return Ok(
+            !old.frames.is_empty() && state.prepared.lock().map_err(|e| e.to_string())?.is_none()
+        );
     }
     let main = app.get_window("main").ok_or("Main menu is unavailable")?;
     let monitors = main.available_monitors().map_err(|e| e.to_string())?;
@@ -376,9 +448,7 @@ pub async fn desktop_sync(app: tauri::AppHandle, request: Request) -> Result<boo
         .or_else(|| monitors.first().cloned())
         .ok_or("No display is available")?;
     let geometry = geometry::load(&app)?;
-    let switched = previous
-        .as_ref()
-        .is_none_or(|old| old.scope != request.scope || old.namespace != request.namespace);
+    let switched = context_changed;
     let desired: Vec<_> = request
         .frames
         .iter()
@@ -565,8 +635,7 @@ pub async fn desktop_sync(app: tauri::AppHandle, request: Request) -> Result<boo
     // Pinned frames keep their monitor and bounds while following navigation.
     let rearrange = request.auto_tile
         && previous.as_ref().is_none_or(|old| {
-            switched
-                || old.arrangement != request.arrangement
+            old.arrangement != request.arrangement
                 || old.gap != request.gap
                 || old.menu != request.menu
                 || old.placement != request.placement
@@ -575,11 +644,18 @@ pub async fn desktop_sync(app: tauri::AppHandle, request: Request) -> Result<boo
                 || old.frames.iter().map(|f| &f.id).collect::<Vec<_>>()
                     != request.frames.iter().map(|f| &f.id).collect::<Vec<_>>()
         });
-    let tile_error = if rearrange {
+    let tile_error = if rearrange && !request.frames.is_empty() {
         desktop_tile(app.clone()).await.err()
     } else {
         None
     };
+    if request.frames.is_empty() && !request.toolbox_open {
+        if let Some(toolbox) = app.get_window("toolbox") {
+            toolbox.hide().map_err(|e| e.to_string())?;
+        }
+        activate();
+        return place_error.map_or(Ok(false), Err);
+    }
     // A toolbox is its own webview and keeps its global applets across switches.
     let toolbox = if let Some(window) = app.get_window("toolbox") {
         window
@@ -664,6 +740,7 @@ pub async fn desktop_sync(app: tauri::AppHandle, request: Request) -> Result<boo
             window.set_focus().map_err(|e| e.to_string())?;
         }
     }
+    activate();
     if let Some(error) = tile_error.or(place_error) {
         return Err(error);
     }
@@ -845,6 +922,7 @@ pub async fn desktop_tile(app: tauri::AppHandle) -> Result<(), String> {
 pub async fn desktop_hide_surfaces(app: tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<DesktopState>();
     let _operation = state.operations.lock().await;
+    kwin::reset();
     *state.prepared.lock().map_err(|e| e.to_string())? = None;
     urls::retain(&app, &[]).await?;
     geometry::save_all(&app)?;
@@ -961,11 +1039,14 @@ pub fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             | tauri::WindowEvent::ScaleFactorChanged { .. }
             | tauri::WindowEvent::CloseRequested { .. }
     ) {
-        if kwin::managed() {
-            // Window events arrive on the UI thread; the KWin round trip must not.
+        // A resize can precede the WM's maximized flag. Sample the settled
+        // geometry off the UI thread, but capture before a closing window goes away.
+        if matches!(event, tauri::WindowEvent::CloseRequested { .. }) && !kwin::managed() {
+            if let Err(error) = geometry::remember(window) {
+                geometry::report(window.app_handle(), error);
+            }
+        } else {
             geometry::remember_later(window.app_handle(), id);
-        } else if let Err(error) = geometry::remember(window) {
-            geometry::report(window.app_handle(), error);
         }
     }
     if id.starts_with("canvas-") {
@@ -1020,6 +1101,8 @@ mod tests {
         assert!(needs_reconcile(&old, &next));
         next = old.clone();
         next.scope = "another context".into();
+        assert!(!needs_reconcile(&old, &next));
+        next.frames[0].id = "three".into();
         assert!(needs_reconcile(&old, &next));
         let mut focus = old.clone();
         focus.arrangement = "focus".into();
