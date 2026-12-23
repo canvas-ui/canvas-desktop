@@ -3,7 +3,7 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
-use tauri::WebviewWindow;
+use tauri::Webview;
 unsafe extern "C" {
     fn canvas_tls_prepare(
         host: *const std::ffi::c_char,
@@ -45,7 +45,7 @@ pub fn prepare(url: &str, identity: &ClientIdentity) -> Result<(), String> {
     Ok(())
 }
 pub fn install(
-    window: &WebviewWindow,
+    window: &Webview,
     _identities: Arc<Mutex<HashMap<(String, u16), Arc<ClientIdentity>>>>,
 ) -> Result<(), String> {
     window

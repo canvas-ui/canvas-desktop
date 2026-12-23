@@ -1,4 +1,3 @@
-import { useSyncExternalStore } from 'react';
 import { initialState, parseState, validateState } from './model.ts';
 import { desktopAction, desktopCommand, type DesktopAction, type DesktopCommand } from './actions.ts';
 
@@ -167,4 +166,3 @@ export function createDesktopStore(account: string, channel?: StoreChannel, stag
   };
 }
 export type DesktopStore = ReturnType<typeof createDesktopStore>;
-export const useDesktopState = (store: DesktopStore) => useSyncExternalStore(store.subscribe, store.get);

@@ -12,7 +12,7 @@ import { CanvasWindow } from '../components/canvas-window/CanvasWindow';
 import { Settings } from '../components/settings/Settings';
 import { createStoreChannel } from './store-channel';
 import type { TabAction } from './model';
-import { createDesktopStore, useDesktopState } from './store';
+import { createDesktopStore } from './store';
 import { scopeKey, type Scope } from './model';
 import type { DesktopServices } from './integration';
 import { Stage } from './Stage';
@@ -83,7 +83,7 @@ function Login({ client, url, error: initialError, connected, changeServer }: { 
 function Workspace({ client, account, logout, changeServer }: { client: CanvasApiClient; account: Account; logout: () => void; changeServer: () => void }) {
   const store = useMemo(() => createDesktopStore(account.id, native && !stage ? createStoreChannel(JSON.stringify([client.baseUrl, account.id]), surface === 'desktop') : undefined, stage), [account.id, client.baseUrl]);
   const terminals = useMemo(() => native ? createTerminalTransport(JSON.stringify([client.baseUrl, account.id])) : null, [client.baseUrl, account.id]);
-  const state = useDesktopState(store);
+  const state = useSyncExternalStore(store.subscribe, store.get);
   const [error, setError] = useState('');
   const saveError = useSyncExternalStore(store.subscribe, store.error);
   const [settings, setSettings] = useState(new URLSearchParams(location.search).get('action') === 'settings');

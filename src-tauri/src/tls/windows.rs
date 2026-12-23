@@ -9,7 +9,7 @@ use std::{
     process::{Command, Stdio},
     sync::{Arc, Mutex},
 };
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Webview};
 use webview2_com::{
     ClientCertificateRequestedEventHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_5,
 };
@@ -183,7 +183,7 @@ pub fn remove(fingerprint: &str) -> Result<(), String> {
 }
 
 pub fn install(
-    window: &WebviewWindow,
+    window: &Webview,
     identities: Arc<Mutex<HashMap<(String, u16), Arc<ClientIdentity>>>>,
 ) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);

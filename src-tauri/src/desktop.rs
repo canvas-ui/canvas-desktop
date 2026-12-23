@@ -304,10 +304,11 @@ fn build_surface(
             if canvas { 240.0 } else { 60.0 },
         );
     let builder = if label == "toolbox" {
-        builder
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder
             .transparent(true)
-            .background_color(tauri::window::Color(0, 0, 0, 0))
-            .shadow(false)
+            .background_color(tauri::window::Color(0, 0, 0, 0));
+        builder.shadow(false)
     } else {
         builder
     };

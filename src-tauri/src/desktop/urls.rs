@@ -415,7 +415,7 @@ pub(super) fn layout(app: &tauri::AppHandle, window: &str) -> Result<(), String>
             }
             #[cfg(not(target_os = "linux"))]
             webview
-                .set_bounds(tauri_runtime::dpi::Rect {
+                .set_bounds(tauri::Rect {
                     position: LogicalPosition::new(bounds.x as f64, bounds.y as f64).into(),
                     size: LogicalSize::new(bounds.width as f64, bounds.height as f64).into(),
                 })
