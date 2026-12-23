@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const revision = '93b9570cc4a20e273b98c77d72ea26cdc6f30a48';
+const revision = 'f17982d9702c8f88a02c32485656997aa202272f';
 const web = fileURLToPath(new URL('../../canvas-web', import.meta.url));
 const mode = process.argv[2];
 const setup = 'Run "node scripts/setup-web.mjs" from canvas-desktop.';

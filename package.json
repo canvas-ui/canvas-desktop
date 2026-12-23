@@ -1,7 +1,7 @@
 {
   "name": "canvas-desktop",
   "private": true,
-  "version": "0.4.142",
+  "version": "0.4.143",
   "license": "AGPL-3.0-or-later",
   "author": "Jozef Melich <me@idnc.sk>",
   "type": "module",
@@ -47,20 +47,20 @@
     "@xterm/xterm": "^6.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "dompurify": "^3.4.13",
+    "dompurify": "^3.5.2",
     "fuse.js": "^7.5.0",
     "jwt-decode": "^4.0.0",
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^1.5.3",
     "lucide-react": "^0.577.0",
-    "markdown-it": "^15.0.1",
+    "markdown-it": "^15.2.0",
     "pdfjs-dist": "^6.2.108",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-grid-layout": "^1.5.4",
     "react-resizable": "^3.2.0",
-    "react-router": "7.18.4",
-    "react-router-dom": "^7.18.2",
+    "react-router": "^7.18.5",
+    "react-router-dom": "^7.18.5",
     "socket.io-client": "^4.8.3",
     "tailwind-merge": "^3.6.0",
     "tiptap-markdown": "^0.9.0"
@@ -76,7 +76,7 @@
     "@vitejs/plugin-react": "^4.6.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~5.8.3",
-    "vite": "^7.0.4"
+    "vite": "^7.3.8"
   },
   "packageManager": "pnpm@12.11.2",
   "repository": {
